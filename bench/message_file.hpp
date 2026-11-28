@@ -23,7 +23,7 @@ public:
     // Throws cpress::Error if the file is not a regular file or cannot be
     // opened.
     explicit MessageFile(const std::filesystem::path& path)
-        : source_(path), window_(source_, kBufferBytes) {}
+        : source_(path), window_(source_, kBufferBytes, itch::kMaxFramedBytes) {}
 
     // The next message, with its length prefix, as itch::framed_message_at()
     // sees it. The bytes are good until the next call. Empty if what comes

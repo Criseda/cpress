@@ -2,11 +2,16 @@
 // forward() and inverse(). The stream's layout is in word_transform.hpp.
 #include "text/word_transform.hpp"
 
+#include "codec/buffer_stream.hpp"
+#include "codec/input_window.hpp"
+#include "cpress/stream.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <span>
 #include <string>
@@ -60,13 +65,6 @@ enum class Case : std::uint8_t { Lower, Capital, Upper, Mixed };
     if (capitals == 1 && is_upper(word.front())) return Case::Capital;
     if (capitals == word.size()) return Case::Upper;
     return Case::Mixed;
-}
-
-// The end of the run of letters that starts at `start`.
-[[nodiscard]] std::size_t end_of_letters(ByteView input, std::size_t start) noexcept {
-    std::size_t end = start;
-    while (end < input.size() && is_letter(input[end])) ++end;
-    return end;
 }
 
 // A run of letters the transform can code: the right length, and a case a
@@ -203,11 +201,14 @@ private:
     std::array<std::int16_t, kByteValues> position_{};
 };
 
+// How often each byte value occurs in an input.
+using Occurrences = std::array<std::uint64_t, kByteValues>;
+
 // The `count` of `candidates` that occur least, by `occurrences`; among
 // equals, the one earlier in `candidates`.
-[[nodiscard]] std::vector<std::uint8_t> rarest(
-    const std::array<std::uint64_t, kByteValues>& occurrences, std::vector<std::uint8_t> candidates,
-    std::size_t count) {
+[[nodiscard]] std::vector<std::uint8_t> rarest(const Occurrences& occurrences,
+                                               std::vector<std::uint8_t> candidates,
+                                               std::size_t count) {
     std::ranges::stable_sort(candidates, [&](std::uint8_t a, std::uint8_t b) {
         return occurrences[a] < occurrences[b];
     });
@@ -215,10 +216,7 @@ private:
     return candidates;
 }
 
-[[nodiscard]] Layout choose_layout(ByteView input) {
-    std::array<std::uint64_t, kByteValues> occurrences{};
-    for (const std::uint8_t byte : input) ++occurrences[byte];
-
+[[nodiscard]] Layout choose_layout(const Occurrences& occurrences) {
     std::vector<std::uint8_t> high(kMaxCodeBytes);
     std::iota(high.begin(), high.end(), kFirstCodeByte);
     std::vector<std::uint8_t> control;
@@ -236,28 +234,8 @@ private:
 // layout has codes for, the commonest first, then alphabetical within each
 // code length. Ties in count go to the alphabetically first word, so the
 // result depends on nothing but the input.
-[[nodiscard]] std::vector<std::string> choose_words(ByteView input, const Layout& layout) {
-    WordMap<std::uint64_t> counts;
-    LowerCase lower;
-    std::size_t i = 0;
-    while (i < input.size()) {
-        if (!is_letter(input[i])) {
-            ++i;
-            continue;
-        }
-        const std::size_t end = end_of_letters(input, i);
-        const ByteView run = input.subspan(i, end - i);
-        if (codable(run)) {
-            const std::string_view word = lower.of(run);
-            if (const auto found = counts.find(word); found != counts.end()) {
-                ++found->second;
-            } else {
-                counts.emplace(std::string(word), 1);
-            }
-        }
-        i = end;
-    }
-
+[[nodiscard]] std::vector<std::string> choose_words(const WordMap<std::uint64_t>& counts,
+                                                    const Layout& layout) {
     std::vector<std::pair<std::string, std::uint64_t>> frequent;
     for (const auto& [word, count] : counts) {
         if (count >= kMinCount) frequent.emplace_back(word, count);
@@ -300,30 +278,113 @@ void write_words(const std::vector<std::string>& words, Bytes& out) {
     out.push_back(kLineFeed);
 }
 
-// Reads a transformed stream; every read is checked.
+// What the transform sees in its input: a byte that is not a letter, a
+// whole run of letters short enough to be a word, or a piece of a run too
+// long to be one.
+struct Piece {
+    enum class Kind : std::uint8_t { Other, Word, LongRun };
+    Kind kind = Kind::Other;
+    ByteView bytes;  // valid until the next piece is asked for
+};
+
+// An input as pieces, read a block at a time.
+class Pieces {
+public:
+    // `block_bytes` is at least kLookahead.
+    Pieces(ByteSource& input, std::size_t block_bytes) : window_(input, block_bytes, kLookahead) {}
+
+    // The next piece; one with no bytes at the end of the input.
+    [[nodiscard]] Piece next() {
+        const ByteView ahead = window_.ahead();
+        if (ahead.empty()) return {};
+        const auto letters =
+            static_cast<std::size_t>(std::ranges::find_if_not(ahead, is_letter) - ahead.begin());
+        if (letters == 0) {
+            in_long_run_ = false;
+            return take(Piece::Kind::Other, ahead.first(1));
+        }
+        // The window holds kLookahead bytes unless the input ends sooner,
+        // so a run of up to kMaxWordLetters ends inside it.
+        if (in_long_run_ || letters > kMaxWordLetters) {
+            in_long_run_ = true;
+            return take(Piece::Kind::LongRun, ahead.first(letters));
+        }
+        return take(Piece::Kind::Word, ahead.first(letters));
+    }
+
+    // How many bytes of input the pieces so far have held.
+    [[nodiscard]] std::uint64_t bytes() const noexcept {
+        return bytes_;
+    }
+
+private:
+    // The longest word and the byte after it, which shows that it ended.
+    static constexpr std::size_t kLookahead = kMaxWordLetters + 1;
+
+    Piece take(Piece::Kind kind, ByteView bytes) {
+        window_.advance(bytes.size());
+        bytes_ += bytes.size();
+        return {.kind = kind, .bytes = bytes};
+    }
+
+    codec::detail::InputWindow window_;
+    bool in_long_run_ = false;  // the last piece was letters of a long run
+    std::uint64_t bytes_ = 0;
+};
+
+// Writes the stream's form of `piece`.
+void write_piece(const Layout& layout, const WordMap<std::uint32_t>& code_of, LowerCase& lower,
+                 const Piece& piece, Bytes& out) {
+    const ByteView run = piece.bytes;
+    switch (piece.kind) {
+        case Piece::Kind::Other:
+            if (layout.special(run.front())) out.push_back(layout.escape());
+            out.push_back(run.front());
+            return;
+        case Piece::Kind::Word:
+            if (const auto found = codable(run) ? code_of.find(lower.of(run)) : code_of.end();
+                found != code_of.end()) {
+                const Case word_case = case_of(run);
+                if (word_case == Case::Capital) out.push_back(layout.capital());
+                if (word_case == Case::Upper) out.push_back(layout.upper());
+                layout.append_code(found->second, out);
+                return;
+            }
+            break;
+        case Piece::Kind::LongRun:
+            break;
+    }
+    out.insert(out.end(), run.begin(), run.end());  // letters are never special
+}
+
+// Reads a transformed stream a block at a time; every read is checked.
 class Reader {
 public:
-    explicit Reader(ByteView stream) noexcept : stream_(stream) {}
+    Reader(ByteSource& stream, std::size_t block_bytes) : stream_(&stream), buffer_(block_bytes) {}
 
-    [[nodiscard]] bool done() const noexcept {
-        return position_ == stream_.size();
-    }
-    [[nodiscard]] std::size_t position() const noexcept {
-        return position_;
+    // True once the stream has ended and every byte of it has been read.
+    [[nodiscard]] bool done() {
+        return position_ == end_ && !refill();
     }
     [[nodiscard]] std::uint8_t next(std::string_view inside) {
         if (done()) {
             throw Error("corrupt archive: the word stream ends inside " + std::string(inside));
         }
-        return stream_[position_++];
-    }
-    [[nodiscard]] ByteView span(std::size_t start, std::size_t end) const noexcept {
-        return stream_.subspan(start, end - start);
+        return buffer_[position_++];
     }
 
 private:
-    ByteView stream_;
-    std::size_t position_ = 0;
+    // Reads the next block. False at the end of the stream.
+    bool refill() {
+        end_ = stream_->read(buffer_);
+        position_ = 0;
+        return end_ != 0;
+    }
+
+    ByteSource* stream_;  // not owned
+    Bytes buffer_;
+    std::size_t position_ = 0;  // of the next byte to read, in buffer_
+    std::size_t end_ = 0;       // of the bytes read, in buffer_
 };
 
 [[noreturn]] void corrupt(std::string_view what) {
@@ -362,23 +423,23 @@ private:
     return {std::move(codes), flags, one_byte_codes, two_byte_leads};
 }
 
-// The dictionary, as views of the stream.
-[[nodiscard]] std::vector<ByteView> read_words(Reader& in, const Layout& layout) {
-    std::vector<ByteView> words;
+// The dictionary. A word longer than kMaxWordLetters is refused as soon as
+// it is, so no word holds more.
+[[nodiscard]] std::vector<std::string> read_words(Reader& in, const Layout& layout) {
+    std::vector<std::string> words;
     for (;;) {
-        const std::size_t start = in.position();
         std::uint8_t byte = in.next("the dictionary");
         if (byte == kLineFeed) return words;
+        std::string word;
         while (byte != kLineFeed) {
             if (!is_lower(byte)) corrupt("a dictionary word is not lower-case letters");
+            if (word.size() == kMaxWordLetters) corrupt("a dictionary word is too long");
+            word.push_back(static_cast<char>(byte));
             byte = in.next("the dictionary");
         }
-        const ByteView word = in.span(start, in.position() - 1);
-        if (word.size() < kMinWordLetters || word.size() > kMaxWordLetters) {
-            corrupt("a dictionary word is too short or too long");
-        }
+        if (word.size() < kMinWordLetters) corrupt("a dictionary word is too short");
         if (words.size() == layout.capacity()) corrupt("the dictionary has more words than codes");
-        words.push_back(word);
+        words.push_back(std::move(word));
     }
 }
 
@@ -408,59 +469,76 @@ private:
 
 }  // namespace
 
-Bytes forward(ByteView input) {
-    const Layout layout = choose_layout(input);
-    const std::vector<std::string> words = choose_words(input, layout);
+struct Dictionary::Choice {
+    Layout layout;
+    std::vector<std::string> words;
+    WordMap<std::uint32_t> code_of;  // each word's index in `words`
+};
+
+Dictionary::Dictionary(ByteSource& input, std::size_t block_bytes) {
+    Occurrences occurrences{};
+    WordMap<std::uint64_t> counts;
+    LowerCase lower;
+    Pieces pieces(input, block_bytes);
+    for (Piece piece = pieces.next(); !piece.bytes.empty(); piece = pieces.next()) {
+        for (const std::uint8_t byte : piece.bytes) ++occurrences[byte];
+        if (piece.kind != Piece::Kind::Word || !codable(piece.bytes)) continue;
+        const std::string_view word = lower.of(piece.bytes);
+        if (const auto found = counts.find(word); found != counts.end()) {
+            ++found->second;
+        } else {
+            counts.emplace(std::string(word), 1);
+        }
+    }
+
+    Layout layout = choose_layout(occurrences);
+    std::vector<std::string> words = choose_words(counts, layout);
     WordMap<std::uint32_t> code_of;
     code_of.reserve(words.size());
     for (std::size_t i = 0; i < words.size(); ++i) {
         code_of.emplace(words[i], static_cast<std::uint32_t>(i));
     }
-
-    // Not reserved ahead. With a reserve() here, GCC 15 warns that the
-    // push_back() after it frees a pointer operator new did not return
-    // (-Wfree-nonheap-object), which is not so, and warnings are errors in
-    // CI. Growing by doubling instead costs a fraction of a second on a
-    // gigabyte.
-    Bytes out;
-    write_layout(layout, out);
-    write_words(words, out);
-
-    LowerCase lower;
-    std::size_t i = 0;
-    while (i < input.size()) {
-        const std::uint8_t byte = input[i];
-        if (!is_letter(byte)) {
-            if (layout.special(byte)) out.push_back(layout.escape());
-            out.push_back(byte);
-            ++i;
-            continue;
-        }
-        const std::size_t end = end_of_letters(input, i);
-        const ByteView run = input.subspan(i, end - i);
-        const auto found = codable(run) ? code_of.find(lower.of(run)) : code_of.end();
-        if (found != code_of.end()) {
-            const Case word_case = case_of(run);
-            if (word_case == Case::Capital) out.push_back(layout.capital());
-            if (word_case == Case::Upper) out.push_back(layout.upper());
-            layout.append_code(found->second, out);
-        } else {
-            out.insert(out.end(), run.begin(), run.end());  // letters are never special
-        }
-        i = end;
-    }
-    return out;
+    choice_ =
+        std::make_unique<const Choice>(std::move(layout), std::move(words), std::move(code_of));
 }
 
-void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {
-    Reader in(transformed);
-    const Layout layout = read_layout(in);
-    const std::vector<ByteView> words = read_words(in, layout);
+Dictionary::~Dictionary() = default;
 
-    // A stream byte stands for at most kMaxWordLetters output bytes, so this
-    // reserves no more than the stream could fill, whatever the header says.
-    const std::uint64_t at_most = static_cast<std::uint64_t>(transformed.size()) * kMaxWordLetters;
-    output.reserve(output.size() + static_cast<std::size_t>(std::min(original_size, at_most)));
+std::uint64_t Dictionary::forward(ByteSource& input, ByteSink& stream,
+                                  std::size_t block_bytes) const {
+    codec::OutputBlocks out(stream, block_bytes);
+    write_layout(choice_->layout, out.block());
+    write_words(choice_->words, out.block());
+    out.pass_on();
+
+    LowerCase lower;
+    Pieces pieces(input, block_bytes);
+    for (Piece piece = pieces.next(); !piece.bytes.empty(); piece = pieces.next()) {
+        write_piece(choice_->layout, choice_->code_of, lower, piece, out.block());
+        out.pass_on();
+    }
+    out.flush();
+    return pieces.bytes();
+}
+
+Bytes forward(ByteView input) {
+    codec::SpanSource source(input);
+    const Dictionary dictionary(source);
+    source.rewind();
+    Bytes stream;
+    codec::VectorSink sink(stream);
+    static_cast<void>(dictionary.forward(source, sink));
+    return stream;
+}
+
+void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
+             std::size_t block_bytes) {
+    Reader in(transformed, block_bytes);
+    const Layout layout = read_layout(in);
+    const std::vector<std::string> words = read_words(in, layout);
+
+    codec::OutputBlocks out(output, block_bytes);
+    Bytes& block = out.block();
     std::uint64_t written = 0;
     const auto room_for = [&](std::size_t bytes) {
         if (bytes > original_size - written) {
@@ -470,11 +548,12 @@ void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {
     };
     const auto write_word = [&](std::size_t index, Case word_case) {
         if (index >= words.size()) corrupt("a word code is past the end of the dictionary");
-        const ByteView word = words[index];
+        const std::string& word = words[index];
         room_for(word.size());
         for (std::size_t i = 0; i < word.size(); ++i) {
+            const auto letter = static_cast<std::uint8_t>(word[i]);
             const bool raise = word_case == Case::Upper || (word_case == Case::Capital && i == 0);
-            output.push_back(raise ? to_upper(word[i]) : word[i]);
+            block.push_back(raise ? to_upper(letter) : letter);
         }
     };
 
@@ -482,7 +561,7 @@ void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {
         const std::uint8_t byte = in.next("the text");
         if (byte == layout.escape()) {
             room_for(1);
-            output.push_back(in.next("an escape"));
+            block.push_back(in.next("an escape"));
         } else if (byte == layout.capital() || byte == layout.upper()) {
             const std::uint8_t lead = in.next("a flagged word");
             if (layout.position(lead) < 0) corrupt("a case flag is not followed by a word code");
@@ -492,10 +571,22 @@ void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {
             write_word(read_code(in, layout, byte), Case::Lower);
         } else {
             room_for(1);
-            output.push_back(byte);
+            block.push_back(byte);
         }
+        out.pass_on();
     }
+    out.flush();
     if (written != original_size) corrupt("the word stream expands to less than the original size");
+}
+
+void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {
+    // A stream byte stands for at most kMaxWordLetters output bytes, so this
+    // reserves no more than the stream could fill, whatever the header says.
+    const std::uint64_t at_most = static_cast<std::uint64_t>(transformed.size()) * kMaxWordLetters;
+    output.reserve(output.size() + static_cast<std::size_t>(std::min(original_size, at_most)));
+    codec::SpanSource source(transformed);
+    codec::VectorSink sink(output);
+    inverse(source, original_size, sink);
 }
 
 }  // namespace cpress::text

@@ -28,8 +28,9 @@ namespace cpress::detail {
     return size;
 }
 
-// A file read in order. Sums the CRC-32 of what it has given and counts it,
-// since a streamed input is seen only once.
+// A file read in order. Sums the CRC-32 of what it has given since it was
+// opened or last rewound, and counts it, since a streamed input is not
+// held.
 //
 // A stream can report a failed read as the end of the file (libc++ does,
 // reading a directory), so a caller that must have read the whole file
@@ -49,6 +50,14 @@ public:
         crc_ = crc32(buffer.first(count), crc_);
         bytes_ += count;
         return count;
+    }
+
+    void rewind() override {
+        file_.clear();
+        file_.seekg(0);
+        if (!file_) throw Error("cannot go back to the start of '" + path_.string() + "'");
+        crc_ = 0;
+        bytes_ = 0;
     }
 
     [[nodiscard]] std::uint32_t crc() const noexcept {

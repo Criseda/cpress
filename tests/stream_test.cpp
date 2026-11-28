@@ -1,10 +1,12 @@
 // Streaming: file to file makes the same archive and the same data as
-// buffer to buffer, for every codec; block edges are not special; and a bad
-// archive leaves nothing behind.
+// buffer to buffer, for every codec; block edges are not special; an input
+// that changes between reads is refused; and a bad archive leaves nothing
+// behind.
 #include "check.hpp"
 #include "itch_sample.hpp"
 #include "scratch_directory.hpp"
 
+#include "codec/bitwise.hpp"
 #include "codec/buffer_stream.hpp"
 #include "codec/messages.hpp"
 #include "cpress/cpress.hpp"
@@ -12,8 +14,10 @@
 #include "cpress/stream.hpp"
 #include "itch/message_model.hpp"
 #include "itch/schema.hpp"
+#include "model/mix9.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -22,6 +26,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cpress::test {
@@ -256,6 +261,110 @@ void test_crc32_in_pieces() {
     CHECK(crc == expected);
 }
 
+// The bitwise driver takes its input and gives its output a block at a
+// time, and the block edges are nowhere in the payload: coded in blocks of
+// a few bytes, with an empty block among them, the payload is the one
+// coded whole, and read back a few bytes at a time it decodes to the input.
+// Mix10Flag both flags and prefetches, which pairs each byte with the next
+// across an edge.
+void test_bitwise_block_edges_change_nothing() {
+    using Model = model::Mix10Flag;
+    const cpress::Bytes data = sample_text(3'000);
+    cpress::Bytes whole;
+    {
+        Model predictor(Model::kMinLevel);
+        codec::encode_bitwise(predictor, data, whole);
+    }
+    for (const std::size_t block :
+         {std::size_t{1}, std::size_t{2}, std::size_t{7}, std::size_t{500}}) {
+        cpress::Bytes payload;
+        {
+            Model predictor(Model::kMinLevel);
+            codec::BitwiseEncoder encoder(predictor, payload);
+            encoder.encode({});
+            for (std::size_t at = 0; at < data.size(); at += block) {
+                encoder.encode(
+                    cpress::ByteView(data).subspan(at, std::min(block, data.size() - at)));
+            }
+            encoder.finish();
+        }
+        CHECK(payload == whole);
+
+        Model predictor(Model::kMinLevel);
+        codec::BitwiseDecoder decoder(predictor, whole, data.size());
+        cpress::Bytes decoded(data.size());
+        for (std::size_t at = 0; at < decoded.size(); at += block) {
+            const std::size_t count = std::min(block, decoded.size() - at);
+            CHECK(decoder.read(std::span(decoded).subspan(at, count)) == count);
+        }
+        std::array<std::uint8_t, 1> spare{};
+        CHECK(decoder.read(spare) == 0);
+        CHECK(!throws_error([&] { decoder.finish(); }));
+        CHECK(decoded == data);
+    }
+}
+
+// A source that gives one buffer on its first read and another after each
+// rewind: a file that changes between reads.
+class ChangingSource final : public ByteSource {
+public:
+    explicit ChangingSource(std::vector<cpress::Bytes> reads)
+        : reads_(std::move(reads)), left_(reads_.front()) {}
+
+    std::size_t read(std::span<std::uint8_t> buffer) override {
+        const std::size_t count = std::min(buffer.size(), left_.size());
+        std::ranges::copy(left_.first(count), buffer.begin());
+        left_ = left_.subspan(count);
+        return count;
+    }
+
+    void rewind() override {
+        ++read_;
+        CHECK(read_ < reads_.size());
+        left_ = reads_.at(read_);
+    }
+
+private:
+    std::vector<cpress::Bytes> reads_;
+    std::size_t read_ = 0;
+    cpress::ByteView left_;
+};
+
+// The word codecs read their input three times: to choose the dictionary,
+// to measure the stream, and to code it. Any dictionary codes any input, so
+// a change after the first read makes a good archive of what the last read
+// gave; a change after the second is refused, whether the input grew or
+// only its stream did.
+void test_changed_input_is_refused() {
+    const cpress::Codec* codec = cpress::find_codec(std::string_view{"words4"});
+    CHECK(codec != nullptr);
+    if (codec == nullptr) return;
+    const cpress::Bytes before = sample_text(3'000);
+    cpress::Bytes mixed_case = before;  // "tHe" is no word, so its stream is longer
+    const std::string_view the = "the ";
+    const auto word = std::ranges::search(mixed_case, the);
+    CHECK(!word.empty());
+    word[1] = 'H';
+    cpress::Bytes longer = before;
+    longer.push_back('.');
+
+    const auto encode = [&](std::vector<cpress::Bytes> reads, cpress::Bytes& payload) {
+        ChangingSource source(std::move(reads));
+        codec::VectorSink sink(payload);
+        codec->encode_stream(source, before.size(), sink);
+    };
+    cpress::Bytes payload;
+    CHECK(!throws_error([&] { encode({before, mixed_case, mixed_case}, payload); }));
+    cpress::Bytes decoded;
+    codec->decode(payload, mixed_case.size(), decoded);
+    CHECK(decoded == mixed_case);
+
+    cpress::Bytes refused;
+    CHECK(throws_error([&] { encode({before, before, mixed_case}, refused); }));
+    CHECK(throws_error([&] { encode({before, before, longer}, refused); }));
+    CHECK(throws_error([&] { encode({before, longer, longer}, refused); }));
+}
+
 }  // namespace
 
 void run_stream_tests() {
@@ -263,6 +372,8 @@ void run_stream_tests() {
         test_crc32_in_pieces();
         test_files_and_buffers_agree();
         test_block_edges_change_nothing();
+        test_bitwise_block_edges_change_nothing();
+        test_changed_input_is_refused();
         test_more_than_a_block_through_files();
         test_bad_archive_leaves_nothing();
         test_taken_temporary_names_are_untouched();

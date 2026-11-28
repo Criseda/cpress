@@ -169,6 +169,12 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   holds the archive. Any file round-trips through it, but only ITCH 5.0
   messages, each preceded by its 2-byte length as in Nasdaq's day files,
   compress well.
+- **The word codecs** (`words` to `words4`) also read and write a block at
+  a time, reading the input three times: to choose the dictionary, to
+  measure the word stream, and to code it. They hold neither the input,
+  the stream nor the output; their model at its largest is 4,228 MiB
+  (`words`) to 5,417 MiB (`words4`), and decompression also holds the
+  archive: `words4` peaks at 5,569 MiB decompressing `enwik9`.
 
 ## Benchmark
 
@@ -186,11 +192,11 @@ cpress-bench --cpu 2 --repeat 3 corpus/enwik8
   archive's bytes per message, and a row for `itch` the number of orders
   its table had to evict.
 - **Inputs.** See [corpus/README.md](corpus/README.md) for where to get the
-  files. `itch` is measured file to file, without holding the input, so a
-  day file of any size can be benchmarked; its archive goes to the
-  temporary directory and is removed. `bench/baselines.sh` runs the
-  compressors it is compared with, and `cpress-columns` is the splitter
-  that script uses.
+  files. `itch` and the word codecs are measured file to file, as `cpress`
+  runs them, without holding the input, so a day file of any size can be
+  benchmarked; the archive goes to the temporary directory and is
+  removed. `bench/baselines.sh` runs the compressors it is compared with,
+  and `cpress-columns` is the splitter that script uses.
 - **Timings** vary by several percent from run to run. `--cpu N` pins the
   measuring process to logical processor N, which keeps it off the slower
   cores of a processor that has two kinds; `--repeat K` runs the round

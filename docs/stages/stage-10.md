@@ -266,12 +266,82 @@ and APM 3's next curve are prefetched. The source zip is 122,807 bytes,
 so 143,193,451 in all, 860,887 under lpaq9m's total. Codecs 3, 5, 6 and 7
 are as fast as at `v1.3`.
 
+## 3. The streaming driver
+
+10d, which the owner took on 28 November. It changes no byte of any
+archive; the golden archives and checksums say so.
+
+**What it is for.** The benchmark lists the decompressor's peak memory,
+and codecs 5 to 8 hold their input, their word stream and their output
+whole beside the model. On `enwik9` with codec 8 that is the model's
+5,416.5 MiB, the 954 MiB input, about 600 MB of stream and the archive:
+about 6.9 GB. Streamed, only the model is left, and when decoding the
+archive, which `decompress_file()` holds as it always has: about
+5,550 MiB, under mcm's 5,961 MB.
+
+**The design.** The plumbing was there: `compress_file()`,
+`decompress_file()` and `cpress-bench` stream any codec that has
+`encode_stream` and `decode_stream`, as codec 4 does since stage 5.
+Codecs 5 to 8 get both.
+
+- **Three reads of the input.** The first, `text::Dictionary`, counts the
+  bytes and the words and chooses the dictionary. The second runs the
+  transform into a sink that only counts, for the stream's size: the
+  model's level follows from it, and the payload states it before the
+  stream. The third runs the transform into the coder. `ByteSource`
+  gains `rewind()` for it. Any dictionary codes any input, so an input
+  that changes after the first read makes a good archive of what the last
+  read gave; one that changes after the second is refused.
+- **One loop, a block at a time.** `encode_bitwise` and `decode_bitwise`
+  become `BitwiseEncoder`, which takes its input in blocks, and
+  `BitwiseDecoder`, which gives its output in blocks as a `ByteSource`.
+  The whole-buffer functions run them on one block, so every bitwise
+  codec, the frozen ones included, runs the same per-byte loop. The
+  encoder holds back the last byte of each block until the next one
+  comes, so that a prefetching model is given each byte with the one
+  after it, as before.
+- **The transform streams.** It reads its input through an
+  `InputWindow` that always holds the next word and the byte after it,
+  so a run of letters too long to be a word is copied in pieces and
+  never coded. The inverse reads its stream through a buffer and keeps
+  its own copy of the dictionary, which is at most its capacity in words
+  of 40 letters.
+
+**The choices,** stated to the owner before the code and taken as
+recommended:
+
+- *Three reads, not two.* The stream's size could be predicted from the
+  first read's counts, but that is a second description of the stream,
+  which would have to agree with the transform byte for byte. *Amended
+  on 28 November:* the extra read was put at a second or two on
+  `enwik9`; measured, it is about 10 ns a byte, 2 to 3% of compressing
+  (the record below), because it is a whole pass of the transform, with
+  a hash lookup for every word, and not only reading.
+- *One loop, not a copy for the streaming codecs.* The whole-buffer
+  loops would have stayed untouched, at the price of a third copy of a
+  loop that must mirror the decoder's. The per-byte loop is the same
+  code; what is new runs once a block.
+- *The archive stays whole when decoding.* Streaming it would put a
+  refill in the coder's per-bit path, for 136 MB on `enwik9`.
+
+**The record,** 28 November (write-up, appendix, stage 10). `enwik9`
+with codec 8, streamed: 143,070,644 bytes, CRC-32 `6b976692`, `v1.4`'s;
+peak 5,451.7 MiB compressing and 5,569.1 MiB decompressing (5,840 MB),
+from 8,069.3 at `v1.4`, under mcm's 5,961 MB. On the 30 MB slice, every
+codec's archive is `v1.4`'s, and decompressing is as fast as at `v1.4`.
+Compressing a word codec costs about 10 ns a byte more, 2 to 3%: the
+second pass of the transform, and reading the file three times, which
+`cpress-bench` now times as `cpress` runs it.
+
 ## Files
 
 ```
 docs/stages/stage-10.md      this brief; 10a's record, 10b's design
 src/model/mix9.hpp           Mix12: the Layered parameter
-src/codecs.cpp               codec 8
+src/codecs.cpp               codec 8; codecs 5 to 8 streamed (section 3)
+src/codec/bitwise.hpp        BitwiseEncoder and BitwiseDecoder, a block at a time
+src/text/word_transform.*    the transform, streamed: Dictionary
+include/cpress/stream.hpp    ByteSource::rewind()
 tests/                       Mix12's keys, hints and word length; codec 8's checksums and level byte
 docs/figures/, write-up.md   the new point and the records
 README.md, docs/roadmap.md, CLAUDE.md
@@ -297,6 +367,11 @@ The prototype's patches and timings live outside the repository, under
 - [x] The write-up, README, roadmap and `cpress.hpp` updated.
 - [x] Tag `v1.4`, then a pull request freezing codec 8 with its golden
       archive and checksums.
+- [x] The streaming driver (section 3): every archive unchanged; peak
+      memory compressing and decompressing `enwik9` with codec 8; codecs
+      3, 5, 6, 7 and 8 no slower than at `v1.4`. *Amended on 28
+      November:* decompressing is no slower; compressing a word codec
+      is about 10 ns a byte slower, the price of the second read.
 
 ## References
 

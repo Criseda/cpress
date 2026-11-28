@@ -28,6 +28,7 @@
 #pragma once
 
 #include "codec/bitwise.hpp"
+#include "codec/buffer_stream.hpp"
 #include "codec/input_window.hpp"
 #include "codec/two_way.hpp"
 #include "coder/arithmetic_coder.hpp"
@@ -86,55 +87,17 @@ inline constexpr std::uint64_t kMaxMessageExpansion =
      detail::kMostBytesPerCodedBit.bits - 1) /
     detail::kMostBytesPerCodedBit.bits;
 
-// How much is read from a source or handed to a sink at once. The two
-// functions below take another size only so that tests can put a block
-// edge wherever they like; it changes no byte of what is written.
-inline constexpr std::size_t kBlockBytes = std::size_t{1} << 20;
-
-namespace detail {
-
-// Bytes on their way to a sink, handed over a block at a time.
-class OutputBlocks {
-public:
-    OutputBlocks(ByteSink& sink, std::size_t block_bytes)
-        : sink_(&sink), block_bytes_(block_bytes) {
-        // A block and the little one message or one coded message adds
-        // before the block is handed over.
-        block_.reserve(block_bytes + kSlackBytes);
-    }
-
-    // The bytes not yet handed over. Append to it, then call pass_on().
-    [[nodiscard]] Bytes& block() noexcept {
-        return block_;
-    }
-
-    // Hands the block over if it is full.
-    void pass_on() {
-        if (block_.size() >= block_bytes_) flush();
-    }
-
-    void flush() {
-        sink_->write(block_);
-        block_.clear();
-    }
-
-private:
-    static constexpr std::size_t kSlackBytes = 4096;
-
-    ByteSink* sink_;  // not owned
-    std::size_t block_bytes_;
-    Bytes block_;
-};
-
-}  // namespace detail
+// The two functions below take a block size other than kBlockBytes only so
+// that tests can put a block edge wherever they like; it changes no byte of
+// what is written.
 
 // Writes the payload for everything `input` has left to `output`, coded
 // with `model`, which must be freshly constructed. Returns how many bytes
 // the input held.
 inline std::uint64_t encode_messages(itch::MessageModel& model, ByteSource& input, ByteSink& output,
                                      std::size_t block_bytes = kBlockBytes) {
-    detail::InputWindow window(input, block_bytes);
-    detail::OutputBlocks coded(output, block_bytes);
+    detail::InputWindow window(input, block_bytes, itch::kMaxFramedBytes);
+    OutputBlocks coded(output, block_bytes);
     EncodingCoder coder(coded.block());
     std::array<std::uint8_t, itch::kMaxMessageBytes> message{};
     std::uint64_t size = 0;
@@ -183,7 +146,7 @@ inline void decode_messages(itch::MessageModel& model, ByteView payload,
     detail::require_within_expansion(original_size, payload_size, kMaxMessageExpansion);
 
     DecodingCoder coder(payload);
-    detail::OutputBlocks decoded(output, block_bytes);
+    OutputBlocks decoded(output, block_bytes);
     std::uint64_t produced = 0;
     while (produced < original_size) {
         const std::uint64_t payload_left = payload_size - coder.consumed() + coder::kCodeBytes;

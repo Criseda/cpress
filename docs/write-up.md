@@ -794,8 +794,9 @@ ns a byte compressing and 621 decompressing, and **143,193,451** in all:
 under drt|lpaq9m's 144,054,338, which would place it 38th. Every program
 smaller than `words4` in the table is at least 2.3 times slower each way,
 so it would be on both time frontiers. It would be on no memory
-frontier: smaller programs run in 1.6 GB, and compressing `enwik9`
-`words4` peaks at 7.0 GiB (appendix, stage 10; stage 10's brief).
+frontier: smaller programs run in 1.6 GB, and `words4`, which streams,
+peaks at 5,840 MB decompressing `enwik9`, under mcm's 5,961 (appendix,
+stage 10; stage 10's brief).
 
 Measured here, lpaq1 and xz make the benchmark's sizes to the byte, and
 bzip2 the size of its row for version 1.0.3. gzip's differs by one byte,
@@ -1456,6 +1457,32 @@ the fastest of three runs each way, interleaved with `v1.3`'s build:
 | `words` | 347.0 / 430.7 | 345.4 / 429.1 |
 | `words2` | 321.9 / 411.9 | 321.2 / 412.5 |
 | `words3` | 383.7 / 462.3 | 380.2 / 462.9 |
+
+**Streamed.** Since the streaming driver (stage 10's brief, section 3),
+the word codecs read and write a block at a time and `cpress-bench`
+runs them file to file, so their compressing times include reading the
+input three times and writing the archive. Every archive is the one
+above. `enwik9`, one run, the same machine quiet, 28 November:
+
+| File | Codec | Size (bytes) | Archive CRC-32 | Compress ns/B | Decompress ns/B | Peak MiB, compressing | Peak MiB, decompressing |
+|---|---|---|---|---|---|---|---|
+| `enwik9` | `words4` | 143,070,644 | `6b976692` | 568.3 | 633.1 | 5,451.7 | 5,569.1 |
+
+Decompressing holds the model, 5,416.5 MiB, and the archive. On the
+30 MB slice, interleaved with `v1.4`'s build, the fastest of two runs
+each way (of three for codecs 5 to 7):
+
+| Codec | `v1.4`, ns/B | Streamed, ns/B |
+|---|---|---|
+| `mix9` | 427.4 / 529.5 | 421.9 / 539.7 |
+| `words` | 357.4 / 446.2 | 369.0 / 455.4 |
+| `words2` | 334.0 / 428.7 | 342.2 / 424.5 |
+| `words3` | 390.4 / 471.0 | 401.1 / 473.9 |
+| `words4` | 628.7 / 733.6 | 640.1 / 740.9 |
+
+Decompressing is as fast as before. Compressing a word codec takes
+about 10 ns a byte more, the second pass of the transform and the
+reads; `mix9` does not stream and runs as before.
 
 The decompressor for the benchmark, `include/` and `src/` at `0bcbe83`
 with the note of the one-line build, zipped at deflate level 9, is
