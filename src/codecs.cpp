@@ -260,8 +260,8 @@ constexpr std::array<Codec, 9> kCodecs{{
      .summary = "words2, with byte classes and mixer weights chosen per bit",
      .encode = &words_encode<model::Mix11, kWordsClassName>,
      .decode = &words_decode<model::Mix11, kWordsClassName>},
-    // Codec 8: codec 7 with order 6 and a second layer of mixing.
-    // Experimental until stage 10 is tagged.
+    // Codec 8: codec 7 with order 6 and a second layer of mixing. Frozen
+    // at v1.4: its output is permanent.
     {.id = 8,
      .name = kWordsLayerName,
      .summary = "words3, with order 6 and a second layer of mixers and an APM",

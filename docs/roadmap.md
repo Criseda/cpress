@@ -266,7 +266,7 @@ smaller on a time frontier, durilca, is 11% smaller again.
   more model memory than mcm's 5,961 MB. Done: `words4` makes `enwik9`
   in 143,070,644 bytes, 143,193,451 with its source zipped, compressing
   at 544.9 ns a byte and decompressing at 620.8, in 5,416.5 MiB.
-- Tag `v1.4`.
+- Tag `v1.4`. Done; codec 8 is frozen there.
 - If the owner takes it, a driver that streams its input and output, so
   that the listed memory is about the model's (no archive changes).
 
