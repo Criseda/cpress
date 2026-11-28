@@ -293,9 +293,9 @@ The prototype's patches and timings live outside the repository, under
 - [x] Codecs 3, 5, 6 and 7 no slower than at `v1.3`.
 - [x] Tests: each new component's own; codec 8's level byte, limits and
       archive checksums.
-- [ ] CI green, clang-format and clang-tidy clean, no compiler warnings.
+- [x] CI green, clang-format and clang-tidy clean, no compiler warnings.
 - [x] The write-up, README, roadmap and `cpress.hpp` updated.
-- [ ] Tag `v1.4`, then a pull request freezing codec 8 with its golden
+- [x] Tag `v1.4`, then a pull request freezing codec 8 with its golden
       archive and checksums.
 
 ## References
