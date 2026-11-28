@@ -506,11 +506,17 @@ Dictionary::~Dictionary() = default;
 
 std::uint64_t Dictionary::forward(ByteSource& input, ByteSink& stream,
                                   std::size_t block_bytes) const {
-    codec::OutputBlocks out(stream, block_bytes);
-    write_layout(choice_->layout, out.block());
-    write_words(choice_->words, out.block());
-    out.pass_on();
+    // The layout and the dictionary go first, in a vector of their own and
+    // not into the reserved block: with a reserve() before them, GCC 15
+    // warns that the push_back() after it frees a pointer operator new did
+    // not return (-Wfree-nonheap-object), which is not so, and warnings are
+    // errors in CI.
+    Bytes head;
+    write_layout(choice_->layout, head);
+    write_words(choice_->words, head);
+    stream.write(head);
 
+    codec::OutputBlocks out(stream, block_bytes);
     LowerCase lower;
     Pieces pieces(input, block_bytes);
     for (Piece piece = pieces.next(); !piece.bytes.empty(); piece = pieces.next()) {
