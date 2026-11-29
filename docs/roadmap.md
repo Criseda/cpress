@@ -21,7 +21,8 @@ Sizes are on `corpus/enwik8` (100,000,000 bytes) unless stated.
 
 1. A brief is written for the stage (`docs/stages/stage-N.md`): components,
    interfaces, invariants, tests, exit criteria, and what is out of scope.
-2. The stage is implemented against the brief in small commits.
+2. The stage is implemented against the brief, in pull requests that each
+   land as a few commits, ideally one.
 3. The stage is reviewed against the checklist in `docs/style.md`.
 4. Results go into the README, the stage is tagged (`v0.N` before 1.0,
    `v1.1` and on after it), and the codec ids it introduced are frozen.
