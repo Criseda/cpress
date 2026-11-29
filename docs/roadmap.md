@@ -273,6 +273,24 @@ smaller on a time frontier, durilca, is 11% smaller again.
   Done: decompressing `enwik9` peaks at 5,569.1 MiB, the model and the
   archive, under mcm's 5,961 MB.
 
+## Stage 11: onto the memory frontier
+
+Brief: [stage-11.md](stages/stage-11.md).
+
+At `v1.4`, `words4` is 38th, on both time frontiers and no memory one:
+it peaks at 5,840 MB, and drt|lpaq9m, 0.60% larger, at 1,542.
+
+- The tables measured: capped together, each its own size, and how full
+  they are. Done in part: level 23 costs 2.66% and still needs 1,680
+  MiB; each table its own size costs 3.02% in 1,382.
+- A prototype of run entries: a context that has seen one byte kept in
+  about 4 bytes, not 32, exactly.
+- Codec 9: decompressing `enwik9` under 1,542 MB, the total under
+  lpaq9m's 144,054,338 bytes (under mcm's 144,934,149 at least), within
+  868 and 898 ns a byte.
+- The archive read a block at a time when decoding (no archive changes).
+- Tag `v1.5`.
+
 ## After 1.0
 
 Only if the classical design is finished and written up:
