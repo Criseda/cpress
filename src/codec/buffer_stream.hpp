@@ -1,5 +1,8 @@
-// A buffer as a ByteSource and a vector as a ByteSink: how a codec that
-// streams is run on whole buffers, by the registry and by tests.
+// Blocks of bytes on their way between a codec and a ByteSource or a
+// ByteSink: the block size the streaming codecs use, a buffer as a source,
+// a vector as a sink, and output handed on a block at a time. A codec that
+// streams is run on whole buffers through the first two, by the registry
+// and by tests.
 #pragma once
 
 #include "cpress/cpress.hpp"
@@ -12,10 +15,13 @@
 
 namespace cpress::codec {
 
+// How much is read from a source or handed to a sink at once.
+inline constexpr std::size_t kBlockBytes = std::size_t{1} << 20;
+
 // Gives the bytes of a buffer, which must outlive it.
 class SpanSource final : public ByteSource {
 public:
-    explicit SpanSource(ByteView bytes) noexcept : left_(bytes) {}
+    explicit SpanSource(ByteView bytes) noexcept : all_(bytes), left_(bytes) {}
 
     std::size_t read(std::span<std::uint8_t> buffer) override {
         const std::size_t count = std::min(buffer.size(), left_.size());
@@ -24,7 +30,12 @@ public:
         return count;
     }
 
+    void rewind() override {
+        left_ = all_;
+    }
+
 private:
+    ByteView all_;
     ByteView left_;  // what has not been given yet
 };
 
@@ -39,6 +50,39 @@ public:
 
 private:
     Bytes* bytes_;  // not owned
+};
+
+// Bytes on their way to a sink, handed over a block at a time.
+class OutputBlocks {
+public:
+    OutputBlocks(ByteSink& sink, std::size_t block_bytes)
+        : sink_(&sink), block_bytes_(block_bytes) {
+        // A block and the little that one step, such as a message or a
+        // word, adds before the block is handed over.
+        block_.reserve(block_bytes + kSlackBytes);
+    }
+
+    // The bytes not yet handed over. Append to it, then call pass_on().
+    [[nodiscard]] Bytes& block() noexcept {
+        return block_;
+    }
+
+    // Hands the block over if it is full.
+    void pass_on() {
+        if (block_.size() >= block_bytes_) flush();
+    }
+
+    void flush() {
+        sink_->write(block_);
+        block_.clear();
+    }
+
+private:
+    static constexpr std::size_t kSlackBytes = 4096;
+
+    ByteSink* sink_;  // not owned
+    std::size_t block_bytes_;
+    Bytes block_;
 };
 
 }  // namespace cpress::codec

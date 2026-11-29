@@ -34,6 +34,13 @@ public:
     // Fills as much of `buffer` as it can and returns how much. 0 means the
     // end; a short count does not. Throws Error on failure.
     virtual std::size_t read(std::span<std::uint8_t> buffer) = 0;
+
+    // Starts again from the first byte, for a codec that reads its input
+    // more than once. A source that can be read only once throws Error,
+    // which is what this does unless a source says otherwise.
+    virtual void rewind() {
+        throw Error("this input can be read only once");
+    }
 };
 
 class ByteSink {
@@ -50,11 +57,11 @@ public:
 };
 
 // Writes the archive of the file `input` to `output`, replacing any
-// existing file. The input is read once, a block at a time, if the codec
-// can stream, and whole otherwise. Throws Error on failure, and then leaves
-// no temporary file and any file that was at `output` as it was: the
-// archive is written as a temporary file, in a new directory beside
-// `output`, and renamed once it is complete.
+// existing file. The input is read a block at a time if the codec can
+// stream, as many times as the codec needs, and whole otherwise. Throws
+// Error on failure, and then leaves no temporary file and any file that was
+// at `output` as it was: the archive is written as a temporary file, in a
+// new directory beside `output`, and renamed once it is complete.
 //
 // The rename replaces the file at `output`; it does not write into it. A
 // symbolic link there becomes a regular file and its target is unchanged,

@@ -1,11 +1,11 @@
-// A look-ahead over a ByteSource that always holds the whole of the next
-// ITCH message: how the message codec reads its input, and how the
-// benchmark tools read a day file a message at a time.
+// A look-ahead over a ByteSource that always holds the next few bytes: the
+// whole of the next ITCH message for the message codec and the benchmark
+// tools, which read a day file a message at a time, and the whole of the
+// next word for the word transform.
 #pragma once
 
 #include "cpress/cpress.hpp"
 #include "cpress/stream.hpp"
-#include "itch/schema.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -15,20 +15,20 @@
 namespace cpress::codec::detail {
 
 // The input from the current position on, read from a source a block at a
-// time. ahead() always holds the whole of the next message, or everything
-// that is left if that is less.
+// time. ahead() always holds at least `lookahead` bytes, or everything that
+// is left if that is less.
 class InputWindow {
 public:
-    // `block_bytes` is at least itch::kMaxFramedBytes.
-    InputWindow(ByteSource& source, std::size_t block_bytes)
-        : source_(&source), buffer_(block_bytes) {
-        assert(block_bytes >= itch::kMaxFramedBytes);
+    // `block_bytes` is at least `lookahead`.
+    InputWindow(ByteSource& source, std::size_t block_bytes, std::size_t lookahead)
+        : source_(&source), buffer_(block_bytes), lookahead_(lookahead) {
+        assert(block_bytes >= lookahead);
     }
 
-    // The bytes from the current position: at least itch::kMaxFramedBytes
-    // of them, unless the input ends sooner, and then all that is left.
+    // The bytes from the current position: at least `lookahead` of them,
+    // unless the input ends sooner, and then all that is left.
     [[nodiscard]] ByteView ahead() {
-        if (end_ - position_ < itch::kMaxFramedBytes && !ended_) refill();
+        if (end_ - position_ < lookahead_ && !ended_) refill();
         return ByteView(buffer_).subspan(position_, end_ - position_);
     }
 
@@ -61,7 +61,8 @@ private:
 
     ByteSource* source_;  // not owned
     Bytes buffer_;
-    std::size_t position_ = 0;  // of the next byte to code, in buffer_
+    std::size_t lookahead_;
+    std::size_t position_ = 0;  // of the next byte to take, in buffer_
     std::size_t end_ = 0;       // of the bytes read, in buffer_
     bool ended_ = false;        // the source has no more
 };

@@ -3,6 +3,7 @@
 // stream with an Error rather than reading or writing out of bounds.
 #include "check.hpp"
 
+#include "codec/buffer_stream.hpp"
 #include "text/word_transform.hpp"
 
 #include <algorithm>
@@ -148,10 +149,37 @@ void test_mutations() {
     }
 }
 
+// Both directions read and write a block at a time, and the block edges are
+// nowhere in the stream or the output: at block sizes from the smallest the
+// transform allows, where wordy_text()'s run of letters too long to be a
+// word straddles edges and every code does somewhere, the stream is the
+// one made whole and decodes to the input.
+void test_block_edges_change_nothing() {
+    const cpress::Bytes text = wordy_text();
+    const cpress::Bytes whole = text::forward(text);
+    constexpr std::size_t kSmallest = text::kMaxWordLetters + 1;
+    for (const std::size_t block : {kSmallest, kSmallest + 1, std::size_t{64}, std::size_t{1000}}) {
+        codec::SpanSource source(text);
+        const text::Dictionary dictionary(source, block);
+        source.rewind();
+        cpress::Bytes stream;
+        codec::VectorSink stream_sink(stream);
+        CHECK(dictionary.forward(source, stream_sink, block) == text.size());
+        CHECK(stream == whole);
+
+        codec::SpanSource coded(whole);
+        cpress::Bytes output;
+        codec::VectorSink output_sink(output);
+        CHECK(!throws_error([&] { text::inverse(coded, text.size(), output_sink, block); }));
+        CHECK(output == text);
+    }
+}
+
 }  // namespace
 
 void run_word_transform_tests() {
     test_round_trips();
+    test_block_edges_change_nothing();
     test_codes_words();
     test_truncation();
     test_original_size();

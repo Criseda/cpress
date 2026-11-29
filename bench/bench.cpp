@@ -7,8 +7,10 @@
 // with --one), so the peak-memory figure belongs to that file alone. The
 // figure covers the whole process, including the input and output buffers.
 //
-// A codec that streams is measured file to file, and never holds the input:
-// its benchmark is a day of market data, 8.25 GB. A file that is ITCH
+// A codec that streams is measured file to file, as cpress runs it, and
+// never holds the input: the ITCH codec's benchmark is a day of market
+// data, 8.25 GB, and a word codec's peak is its model's and its archive's
+// alone. A file that is ITCH
 // messages and nothing else also gets its size per message, which is how
 // market data compressors are compared.
 //
@@ -73,8 +75,8 @@ void print_usage(std::ostream& os) {
           "\n"
           "Compresses and decompresses each file, verifies the round trip and\n"
           "appends one row per file to the CSV (default: bench-results.csv).\n"
-          "A codec that streams (itch) is run file to file: its archive goes to\n"
-          "the temporary directory and is removed afterwards.\n"
+          "A codec that streams (itch and the word codecs) is run file to file:\n"
+          "its archive goes to the temporary directory and is removed afterwards.\n"
           "\n"
           "  --cpu <n>     run on logical processor n only\n"
           "  --repeat <k>  run the round trip k times (1 to 100) and report the\n"

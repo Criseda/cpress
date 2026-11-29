@@ -41,7 +41,7 @@ void stored_decode(ByteView payload, std::uint64_t original_size, Bytes& output)
     output.insert(output.end(), payload.begin(), payload.end());
 }
 
-// Codecs 2 to 6: models with a memory level. The payload starts with one byte,
+// Codecs 2 to 8: models with a memory level. The payload starts with one byte,
 // the level, then what the codec's driver writes. The encoder chooses the level
 // from the input size; the decoder uses whatever level the archive states,
 // so it never needs to know how the encoder chose. That choice is the only
@@ -120,8 +120,8 @@ constexpr std::string_view kMix6Name = "mix6";
 // Codec 3: bit histories, a match model, word contexts and two APMs.
 constexpr std::string_view kMix9Name = "mix9";
 
-// Codec 4: ITCH 5.0 messages, field by field against an order table. The
-// one codec that streams: its benchmark is a file of 8.25 GB.
+// Codec 4: ITCH 5.0 messages, field by field against an order table. It
+// streams: its benchmark is a file of 8.25 GB.
 constexpr std::string_view kItchName = "itch";
 
 // The orders evicted by every finished compression; see order_table.hpp.
@@ -158,35 +158,72 @@ void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
     itch_decode_stream(payload, original_size, sink);
 }
 
-// Codecs 5 to 7: the word transform, then a model on the stream it
+// Codecs 5 to 8: the word transform, then a model on the stream it
 // writes: Mix10, mix9's model with an order-7 table and a level up to 25,
 // for codec 5; Mix10Flag, the same with shortcuts, for codec 6; Mix11,
-// that with byte classes and without order 6, for codec 7. The payload
-// is the model's level for the stream, the stream's size in 8 bytes,
+// that with byte classes and without order 6, for codec 7; Mix12, that
+// with order 6 and a second layer of mixing, for codec 8. The payload is
+// the model's level for the stream, the stream's size in 8 bytes,
 // little-endian, then the stream as the bitwise driver codes bytes. The
 // level and the size are untrusted, like everything else in it: the level
-// is checked against the model's limits, decode_bitwise holds the size to
+// is checked against the model's limits, BitwiseDecoder holds the size to
 // the payload, and text::inverse holds the stream to the original size.
+//
+// Both directions stream, so that neither holds the input, the stream or
+// the output: only the model, and when decoding the payload. The encoder
+// reads its input three times: to choose the dictionary, to learn the
+// stream's size, which the level and the payload state before the stream,
+// and to code the stream. The decoder decodes the stream a block at a time
+// into the inverse transform.
 constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
 constexpr std::string_view kWordsLayerName = "words4";
 constexpr std::size_t kStreamSizeBytes = 8;
 
+// Counts what it is given and keeps none of it.
+class CountingSink final : public ByteSink {
+public:
+    void write(ByteView bytes) override {
+        bytes_ += bytes.size();
+    }
+
+    [[nodiscard]] std::uint64_t bytes() const noexcept {
+        return bytes_;
+    }
+
+private:
+    std::uint64_t bytes_ = 0;
+};
+
+[[noreturn]] void throw_changed_input() {
+    throw Error("the input changed while it was being read");
+}
+
+// Every read must give `size` bytes, and the third the stream the second
+// measured; otherwise the input changed between them.
 template <LevelledModel Model, const std::string_view& Name>
-void words_encode(ByteView input, Bytes& output) {
-    const Bytes stream = text::forward(input);
-    const int level = Model::level_for_size(stream.size());
+void words_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& output) {
+    const text::Dictionary dictionary(input);
+    input.rewind();
+    CountingSink measured;
+    if (dictionary.forward(input, measured) != size) throw_changed_input();
+    const std::uint64_t stream_size = measured.bytes();
+    input.rewind();
+
+    const int level = Model::level_for_size(stream_size);
     auto predictor = make_levelled_model<Model, Name>(level);
-    output.push_back(static_cast<std::uint8_t>(level));
-    std::array<std::uint8_t, kStreamSizeBytes> size{};
-    detail::store_little_endian(size, stream.size());
-    output.insert(output.end(), size.begin(), size.end());
-    codec::encode_bitwise(predictor, stream, output);
+    std::array<std::uint8_t, kLevelBytes + kStreamSizeBytes> head{static_cast<std::uint8_t>(level)};
+    detail::store_little_endian(std::span(head).subspan(kLevelBytes), stream_size);
+    output.write(head);
+    codec::BitwiseSink coded(predictor, output);
+    if (dictionary.forward(input, coded) != size) throw_changed_input();
+    if (coded.bytes() != stream_size) throw_changed_input();
+    coded.finish();
 }
 
 template <LevelledModel Model, const std::string_view& Name>
-void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
+void words_decode_stream(ByteView payload, std::uint64_t original_size, ByteSink& output) {
     const int level = level_of<Model, Name>(payload);
     if (payload.size() < kLevelBytes + kStreamSizeBytes) {
         throw Error("corrupt archive: " + std::string(Name) +
@@ -195,9 +232,25 @@ void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) 
     const std::uint64_t size =
         detail::load_little_endian(payload.subspan(kLevelBytes, kStreamSizeBytes));
     auto predictor = make_levelled_model<Model, Name>(level);
-    Bytes stream;
-    codec::decode_bitwise(predictor, payload.subspan(kLevelBytes + kStreamSizeBytes), size, stream);
+    codec::BitwiseDecoder stream(predictor, payload.subspan(kLevelBytes + kStreamSizeBytes), size);
     text::inverse(stream, original_size, output);
+    stream.finish();
+}
+
+// The same two on whole buffers.
+template <LevelledModel Model, const std::string_view& Name>
+void words_encode(ByteView input, Bytes& output) {
+    codec::SpanSource source(input);
+    codec::VectorSink sink(output);
+    words_encode_stream<Model, Name>(source, input.size(), sink);
+}
+
+// Memory follows the bytes actually decoded: the vector grows as the
+// inverse transform hands them over, a block at a time.
+template <LevelledModel Model, const std::string_view& Name>
+void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
+    codec::VectorSink sink(output);
+    words_decode_stream<Model, Name>(payload, original_size, sink);
 }
 
 // The codec used when none is named.
@@ -245,28 +298,36 @@ constexpr std::array<Codec, 9> kCodecs{{
      .name = kWordsName,
      .summary = "a dictionary of the input's words, then mix9 with order 7",
      .encode = &words_encode<model::Mix10, kWordsName>,
-     .decode = &words_decode<model::Mix10, kWordsName>},
+     .decode = &words_decode<model::Mix10, kWordsName>,
+     .encode_stream = &words_encode_stream<model::Mix10, kWordsName>,
+     .decode_stream = &words_decode_stream<model::Mix10, kWordsName>},
     // Codec 6: codec 5 with shortcuts. Frozen at v1.2: its output is
     // permanent.
     {.id = 6,
      .name = kWordsFlagName,
      .summary = "words, with a predicted-byte flag and skipped work",
      .encode = &words_encode<model::Mix10Flag, kWordsFlagName>,
-     .decode = &words_decode<model::Mix10Flag, kWordsFlagName>},
+     .decode = &words_decode<model::Mix10Flag, kWordsFlagName>,
+     .encode_stream = &words_encode_stream<model::Mix10Flag, kWordsFlagName>,
+     .decode_stream = &words_decode_stream<model::Mix10Flag, kWordsFlagName>},
     // Codec 7: codec 6 with byte classes, per-bit mixer weights and no
     // order 6. Frozen at v1.3: its output is permanent.
     {.id = 7,
      .name = kWordsClassName,
      .summary = "words2, with byte classes and mixer weights chosen per bit",
      .encode = &words_encode<model::Mix11, kWordsClassName>,
-     .decode = &words_decode<model::Mix11, kWordsClassName>},
+     .decode = &words_decode<model::Mix11, kWordsClassName>,
+     .encode_stream = &words_encode_stream<model::Mix11, kWordsClassName>,
+     .decode_stream = &words_decode_stream<model::Mix11, kWordsClassName>},
     // Codec 8: codec 7 with order 6 and a second layer of mixing. Frozen
     // at v1.4: its output is permanent.
     {.id = 8,
      .name = kWordsLayerName,
      .summary = "words3, with order 6 and a second layer of mixers and an APM",
      .encode = &words_encode<model::Mix12, kWordsLayerName>,
-     .decode = &words_decode<model::Mix12, kWordsLayerName>},
+     .decode = &words_decode<model::Mix12, kWordsLayerName>,
+     .encode_stream = &words_encode_stream<model::Mix12, kWordsLayerName>,
+     .decode_stream = &words_decode_stream<model::Mix12, kWordsLayerName>},
 }};
 
 // The default is one of them.

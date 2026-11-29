@@ -269,6 +269,8 @@ smaller on a time frontier, durilca, is 11% smaller again.
 - Tag `v1.4`. Done; codec 8 is frozen there.
 - If the owner takes it, a driver that streams its input and output, so
   that the listed memory is about the model's (no archive changes).
+  Done: decompressing `enwik9` peaks at 5,569.1 MiB, the model and the
+  archive, under mcm's 5,961 MB.
 
 ## After 1.0
 

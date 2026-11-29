@@ -47,24 +47,23 @@
 //               at its head (src/text/word_transform.hpp); it must expand
 //               to exactly the original size. The decoder allocates what the
 //               level calls for, from 4.3 MiB at 10 to 4,228.4 MiB at 25,
-//               and the stream. Frozen at v1.1.
+//               and decodes the stream a block at a time. Frozen at v1.1.
 //   6   words2  As words, with Mix10Flag, Mix10 with shortcuts. Before a
 //               byte the model may offer a flag, coded as one decision:
 //               "the byte is the match's guess". If it is, the byte has no
 //               bits; if not, its bits follow, less any bit the guess
 //               rules out. The size of the word stream may be up to 32,768
 //               times the size of the bytes coding it. The decoder
-//               allocates from 4.3 MiB at level 10 to 4,236.4 MiB at 25,
-//               and the stream. Frozen at v1.2.
+//               allocates from 4.3 MiB at level 10 to 4,236.4 MiB at 25.
+//               Frozen at v1.2.
 //   7   words3  As words2, with Mix11: Mix10Flag with byte classes and
 //               without order 6 (docs/stages/stage-9.md, section 3). The
 //               decoder allocates from 24.4 MiB at level 10 to 4,768.5 MiB
-//               at 25, and the stream. Frozen at v1.3.
+//               at 25. Frozen at v1.3.
 //   8   words4  As words3, with Mix12: Mix11 with order 6 and a second
 //               layer of mixers and an APM (docs/stages/stage-10.md,
 //               section 2). The decoder allocates from 160.5 MiB at level
-//               10 to 5,416.5 MiB at 25, and the stream. Frozen at
-//               v1.4.
+//               10 to 5,416.5 MiB at 25. Frozen at v1.4.
 #pragma once
 
 #include <array>
@@ -106,7 +105,7 @@ struct Codec {
     // The same two, a block at a time, for a codec that can work without
     // holding its input or its output; null for one that cannot. They make
     // and read exactly the payload encode and decode do. `size` is how many
-    // bytes `input` will give.
+    // bytes `input` will give; a codec may rewind it and read it again.
     void (*encode_stream)(ByteSource& input, std::uint64_t size, ByteSink& output) = nullptr;
     void (*decode_stream)(ByteView payload, std::uint64_t original_size,
                           ByteSink& output) = nullptr;

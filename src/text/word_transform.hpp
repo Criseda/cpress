@@ -2,9 +2,10 @@
 // the words it uses often with codes of one to three bytes, so that the
 // model behind it codes fewer bytes and sees whole words as short tokens.
 //
-// forward() reads the input twice. The first pass counts every word, a
-// maximal run of 2 to 40 ASCII letters in lower case, with a capital first
-// letter, or all in capitals; the second writes the transformed stream:
+// The transform reads the input twice. The first read, a Dictionary,
+// counts every byte and every word, a maximal run of 2 to 40 ASCII letters
+// in lower case, with a capital first letter, or all in capitals; the
+// second, Dictionary::forward(), writes the transformed stream:
 //
 //   size  field
 //   1     K - 1, where K is the number of code bytes, 1 to 128
@@ -40,10 +41,13 @@
 // from the input, as mcm 0.83 does, rather than shipped with the program.
 #pragma once
 
+#include "codec/buffer_stream.hpp"
 #include "cpress/cpress.hpp"
+#include "cpress/stream.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace cpress::text {
 
@@ -61,13 +65,50 @@ inline constexpr std::size_t kCodeBytes = 96;
 inline constexpr std::size_t kOneByteCodes = 48;
 inline constexpr std::size_t kTwoByteLeads = 40;
 
-// The transformed stream of `input`.
+// What the transform decides from a first read of its input: the code
+// bytes, the flags and the dictionary.
+//
+// Both reads go a block at a time and hold no more than a block of the
+// input or the stream. They take a block size other than codec::kBlockBytes
+// only so that tests can put a block edge wherever they like; it changes no
+// byte of the stream. It is at least kMaxWordLetters + 1.
+class Dictionary {
+public:
+    // Reads `input` to its end and chooses from what it held.
+    explicit Dictionary(ByteSource& input, std::size_t block_bytes = codec::kBlockBytes);
+    // Holds its choice through a pointer, so that this header need not show
+    // how a choice is kept: the destructor is defined where that is.
+    Dictionary(const Dictionary&) = delete;
+    Dictionary& operator=(const Dictionary&) = delete;
+    Dictionary(Dictionary&&) = delete;
+    Dictionary& operator=(Dictionary&&) = delete;
+    ~Dictionary();
+
+    // Writes the transformed stream of what `input` has left to `stream`,
+    // and returns how many bytes of input that was. The input may be any
+    // bytes, not only those the dictionary was chosen from.
+    std::uint64_t forward(ByteSource& input, ByteSink& stream,
+                          std::size_t block_bytes = codec::kBlockBytes) const;
+
+private:
+    struct Choice;
+    std::unique_ptr<const Choice> choice_;
+};
+
+// The transformed stream of `input`, whole.
 [[nodiscard]] Bytes forward(ByteView input);
 
-// Appends the bytes `transformed` stands for to `output`. They must number
-// exactly `original_size`. The stream is untrusted: anything malformed, or
-// a stream that would write more or fewer than `original_size` bytes,
-// throws Error, and nothing beyond `original_size` bytes is appended first.
+// Writes the bytes `transformed` stands for to `output`, reading the stream
+// to its end. They must number exactly `original_size`. The stream is
+// untrusted: anything malformed, or a stream that would write more or fewer
+// than `original_size` bytes, throws Error, and nothing beyond
+// `original_size` bytes is written first. Memory does not depend on the
+// sizes: the dictionary is at most its capacity in words of
+// kMaxWordLetters, and the rest goes a block at a time.
+void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
+             std::size_t block_bytes = codec::kBlockBytes);
+
+// The same on whole buffers, appending to `output`.
 void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output);
 
 }  // namespace cpress::text
