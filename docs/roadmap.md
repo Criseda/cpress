@@ -286,8 +286,8 @@ it peaks at 5,840 MB, and drt|lpaq9m, 0.60% larger, at 1,542.
 - A prototype of run entries: a context that has seen one byte kept in
   about 4 bytes, not 32, exactly.
 - Codec 9: decompressing `enwik9` under 1,542 MB, the total under
-  lpaq9m's 144,054,338 bytes (under mcm's 144,934,149 at least), within
-  868 and 898 ns a byte.
+  lpaq9m's 144,054,338 bytes (under mcm's 144,934,149 at least), no
+  slower than codec 8.
 - The archive read a block at a time when decoding (no archive changes).
 - Tag `v1.5`.
 

@@ -90,6 +90,10 @@ MiB.
 
 ## The choices
 
+The owner decided on 29 November: the target and its floor as
+recommended; codec 9 no slower than codec 8, not the frontier's times;
+and the archive streamed first, in its own pull request.
+
 **Target.** **Recommendation:** under lpaq9m's 1,542 MB of peak with the
 total under its 144,054,338 bytes, as the target; under 1,542 MB with
 the total under mcm's 144,934,149, as the floor, where cpress is 39th
@@ -104,7 +108,11 @@ and the owner decides again.
 **Time.** Codec 8 decompresses at 621 ns a byte and the frontier allows
 898. A denser table costs work per byte. **Recommendation:** spend up to
 that, as stage 10 did: compress under 868 and decompress under 898,
-on Windows, quiet.
+on Windows, quiet. *The owner chose otherwise:* no slower than codec 8,
+545 and 621 at `v1.4`, timed interleaved with `v1.4`'s build. Smaller
+tables miss the cache less, which pays for some of the work: on the
+machine in use, the 1,336 MiB variant above ran at about 600 and 660
+where level 25 ran at about 770 and 820.
 
 **A new codec id.** Every candidate below but D3 changes predictions, so
 the result is codec 9. Codec 8 stays as it is, frozen, for whoever
@@ -166,8 +174,8 @@ docs/stages/stage-11.md      this brief
 - [ ] The design (11c) written here and taken by the owner.
 - [ ] Codec 9: decompressing `enwik9` peaks under 1,542 MB, and the
       total is under the target the owner chose.
-- [ ] The Windows record: compress under 868 ns a byte, decompress under
-      898.
+- [ ] The Windows record: compressing and decompressing no slower than
+      codec 8, interleaved with `v1.4`'s build on a quiet machine.
 - [ ] Codecs 3 and 5 to 8 no slower than at `v1.4`.
 - [ ] Tests: each new component's own; codec 9's checksums, level byte
       and limits.
