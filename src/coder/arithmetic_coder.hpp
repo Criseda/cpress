@@ -24,6 +24,12 @@ namespace cpress::coder {
 // decoder always holds this many that it has read but not yet used up.
 inline constexpr std::size_t kCodeBytes = 4;
 
+// The most payload bytes one decision moves past: a byte shifts out only
+// while the top bytes of low and high agree, and after four shifts low is
+// all zeros and high all ones. A caller that hands the decoder its payload
+// a block at a time counts on this (Decoder::read_on()).
+inline constexpr std::size_t kMostBytesPerDecision = kCodeBytes;
+
 namespace detail {
 
 inline constexpr std::uint32_t kTopByteMask = 0xFF000000u;
@@ -103,10 +109,13 @@ private:
     std::uint32_t high_ = 0xFFFFFFFFu;
 };
 
+// Reads the payload from a span: the whole payload, or a window onto it that
+// the caller moves on between decisions with read_on(). Either way the bit
+// loop reads memory, and the decoder never reads past what it was given.
 class Decoder {
 public:
     // Reads the first kCodeBytes payload bytes. The payload must outlive the
-    // decoder.
+    // decoder, or until read_on() hands it another span.
     explicit Decoder(ByteView payload) noexcept : payload_(payload) {
         for (std::size_t i = 0; i < kCodeBytes; ++i) {
             code_ = (code_ << 8) | next_byte();
@@ -142,11 +151,29 @@ public:
         return overrun_;
     }
 
-    // Payload bytes actually read. For a correct payload of N + 4 bytes this
-    // is exactly N + 4 once the last bit is decoded, so a truncated or
-    // extended payload is detectable.
-    [[nodiscard]] std::size_t consumed() const noexcept {
-        return position_;
+    // Payload bytes actually read, in every span it was given. For a correct
+    // payload of N + 4 bytes this is exactly N + 4 once the last bit is
+    // decoded, so a truncated or extended payload is detectable.
+    [[nodiscard]] std::uint64_t consumed() const noexcept {
+        return read_before_ + position_;
+    }
+
+    // Bytes of the span it was last given that it has not read.
+    [[nodiscard]] std::size_t unread() const noexcept {
+        return payload_.size() - position_;
+    }
+
+    // Reads on from `window`, which starts with the unread() bytes and goes
+    // on with the payload's next bytes, and must outlive the decoder or the
+    // next read_on(). What it decodes is the same as from the whole payload
+    // as long as each decision finds what it needs in the span: a caller
+    // that keeps kMostBytesPerDecision bytes unread for each decision to
+    // come, or the rest of the payload, gets that.
+    void read_on(ByteView window) noexcept {
+        assert(window.size() >= unread());
+        read_before_ += position_;
+        payload_ = window;
+        position_ = 0;
     }
 
 private:
@@ -162,6 +189,7 @@ private:
 
     ByteView payload_;
     std::size_t position_ = 0;
+    std::uint64_t read_before_ = 0;  // bytes read from spans before payload_
     bool overrun_ = false;
     std::uint32_t low_ = 0;
     std::uint32_t high_ = 0xFFFFFFFFu;

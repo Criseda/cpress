@@ -165,16 +165,17 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   190 KiB to 640 MiB.) Decompression needs the same memory as compression
   did.
 - **`itch`** reads and writes a block at a time, so the file can be larger
-  than memory: its model is 12.3 MiB to 364 MiB, and decompression also
-  holds the archive. Any file round-trips through it, but only ITCH 5.0
+  than memory, and decompression reads the archive a block at a time too:
+  its model, 12.3 MiB to 364 MiB, is nearly all the memory it needs. Any
+  file round-trips through it, but only ITCH 5.0
   messages, each preceded by its 2-byte length as in Nasdaq's day files,
   compress well.
 - **The word codecs** (`words` to `words4`) also read and write a block at
   a time, reading the input three times: to choose the dictionary, to
   measure the word stream, and to code it. They hold neither the input,
-  the stream nor the output; their model at its largest is 4,228 MiB
-  (`words`) to 5,417 MiB (`words4`), and decompression also holds the
-  archive: `words4` peaks at 5,569 MiB decompressing `enwik9`.
+  the stream, the output nor the archive, so their model is nearly all
+  the memory they need: 4,228 MiB (`words`) to 5,417 MiB (`words4`) at
+  its largest. `words4` peaks at 5,429 MiB decompressing `enwik9`.
 
 ## Benchmark
 

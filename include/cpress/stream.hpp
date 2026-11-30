@@ -71,13 +71,13 @@ void compress_file(const std::filesystem::path& input, const std::filesystem::pa
                    const Codec& codec = default_codec());
 
 // Writes the original data of the file `archive` to `output`, replacing any
-// existing file. The archive is held in memory; the output is written a
-// block at a time if the codec can stream. Throws Error if the archive is
-// malformed or the decoded data fails the size or checksum check, and then
-// leaves no output file and no temporary file: the data is written as a
-// temporary file, in a new directory beside `output`, and renamed only once
-// it has been checked. It replaces the file at `output` as compress_file()
-// does.
+// existing file. The archive is read and the output written a block at a
+// time if the codec can stream, and both are held whole otherwise. Throws
+// Error if the archive is malformed or the decoded data fails the size or
+// checksum check, and then leaves no output file and no temporary file: the
+// data is written as a temporary file, in a new directory beside `output`,
+// and renamed only once it has been checked. It replaces the file at
+// `output` as compress_file() does.
 void decompress_file(const std::filesystem::path& archive, const std::filesystem::path& output);
 
 // Writes the original data of `archive` to `output`. Throws Error as
@@ -85,5 +85,9 @@ void decompress_file(const std::filesystem::path& archive, const std::filesystem
 // end, so by then `output` has taken everything: a caller that must not
 // keep bad data discards what it was given when this throws.
 void decompress(ByteView archive, ByteSink& output);
+
+// The same, for the `archive_size` bytes `archive` gives, read a block at a
+// time if the codec can stream.
+void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& output);
 
 }  // namespace cpress

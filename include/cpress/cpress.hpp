@@ -103,12 +103,14 @@ struct Codec {
     // untrusted header: never allocate from it without a sanity check.
     void (*decode)(ByteView payload, std::uint64_t original_size, Bytes& output);
     // The same two, a block at a time, for a codec that can work without
-    // holding its input or its output; null for one that cannot. They make
-    // and read exactly the payload encode and decode do. `size` is how many
-    // bytes `input` will give; a codec may rewind it and read it again.
+    // holding its input, its payload or its output; null for one that
+    // cannot. They make and read exactly the payload encode and decode do.
+    // `size` is how many bytes `input` will give; a codec may rewind it and
+    // read it again. `payload` gives the payload's `payload_size` bytes,
+    // once.
     void (*encode_stream)(ByteSource& input, std::uint64_t size, ByteSink& output) = nullptr;
-    void (*decode_stream)(ByteView payload, std::uint64_t original_size,
-                          ByteSink& output) = nullptr;
+    void (*decode_stream)(ByteSource& payload, std::uint64_t payload_size,
+                          std::uint64_t original_size, ByteSink& output) = nullptr;
 };
 
 std::span<const Codec> codecs() noexcept;

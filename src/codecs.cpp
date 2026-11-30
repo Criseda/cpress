@@ -138,10 +138,13 @@ void itch_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& output)
 }
 
 // The rest of the payload is held to the rules of codec::decode_messages.
-void itch_decode_stream(ByteView payload, std::uint64_t original_size, ByteSink& output) {
-    const int level = level_of<itch::MessageModel, kItchName>(payload);
+void itch_decode_stream(ByteSource& payload, std::uint64_t payload_size,
+                        std::uint64_t original_size, ByteSink& output) {
+    std::array<std::uint8_t, kLevelBytes> head_bytes{};
+    const int level = level_of<itch::MessageModel, kItchName>(
+        codec::read_head(payload, payload_size, head_bytes));
     auto model = make_levelled_model<itch::MessageModel, kItchName>(level);
-    codec::decode_messages(model, payload.subspan(kLevelBytes), original_size, output);
+    codec::decode_messages(model, payload, payload_size - kLevelBytes, original_size, output);
 }
 
 // The same two on whole buffers.
@@ -154,8 +157,9 @@ void itch_encode(ByteView input, Bytes& output) {
 // Memory follows the bytes actually decoded: the vector grows as the
 // decoder hands them over, a block at a time.
 void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
+    codec::SpanSource source(payload);
     codec::VectorSink sink(output);
-    itch_decode_stream(payload, original_size, sink);
+    itch_decode_stream(source, payload.size(), original_size, sink);
 }
 
 // Codecs 5 to 8: the word transform, then a model on the stream it
@@ -169,12 +173,12 @@ void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
 // is checked against the model's limits, BitwiseDecoder holds the size to
 // the payload, and text::inverse holds the stream to the original size.
 //
-// Both directions stream, so that neither holds the input, the stream or
-// the output: only the model, and when decoding the payload. The encoder
-// reads its input three times: to choose the dictionary, to learn the
-// stream's size, which the level and the payload state before the stream,
-// and to code the stream. The decoder decodes the stream a block at a time
-// into the inverse transform.
+// Both directions stream, so that neither holds the input, the payload,
+// the stream or the output: only the model. The encoder reads its input
+// three times: to choose the dictionary, to learn the stream's size, which
+// the level and the payload state before the stream, and to code the
+// stream. The decoder reads the payload and decodes the
+// stream a block at a time, into the inverse transform.
 constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
@@ -223,16 +227,19 @@ void words_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& output
 }
 
 template <LevelledModel Model, const std::string_view& Name>
-void words_decode_stream(ByteView payload, std::uint64_t original_size, ByteSink& output) {
-    const int level = level_of<Model, Name>(payload);
-    if (payload.size() < kLevelBytes + kStreamSizeBytes) {
+void words_decode_stream(ByteSource& payload, std::uint64_t payload_size,
+                         std::uint64_t original_size, ByteSink& output) {
+    std::array<std::uint8_t, kLevelBytes + kStreamSizeBytes> head_bytes{};
+    const ByteView head = codec::read_head(payload, payload_size, head_bytes);
+    const int level = level_of<Model, Name>(head);
+    if (head.size() < head_bytes.size()) {
         throw Error("corrupt archive: " + std::string(Name) +
                     " payload ends inside the stream size");
     }
     const std::uint64_t size =
-        detail::load_little_endian(payload.subspan(kLevelBytes, kStreamSizeBytes));
+        detail::load_little_endian(head.subspan(kLevelBytes, kStreamSizeBytes));
     auto predictor = make_levelled_model<Model, Name>(level);
-    codec::BitwiseDecoder stream(predictor, payload.subspan(kLevelBytes + kStreamSizeBytes), size);
+    codec::BitwiseDecoder stream(predictor, payload, payload_size - head.size(), size);
     text::inverse(stream, original_size, output);
     stream.finish();
 }
@@ -249,8 +256,9 @@ void words_encode(ByteView input, Bytes& output) {
 // inverse transform hands them over, a block at a time.
 template <LevelledModel Model, const std::string_view& Name>
 void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
+    codec::SpanSource source(payload);
     codec::VectorSink sink(output);
-    words_decode_stream<Model, Name>(payload, original_size, sink);
+    words_decode_stream<Model, Name>(source, payload.size(), original_size, sink);
 }
 
 // The codec used when none is named.

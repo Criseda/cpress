@@ -17,6 +17,7 @@
 #include "model/probability_map.hpp"
 #include "model/state_table.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -55,8 +56,9 @@ Decoded decoded(cpress::ByteView payload, std::uint64_t size, int level,
     Decoded result;
     try {
         MessageModel model(level, max_walk);
+        codec::SpanSource source(payload);
         codec::VectorSink sink(result.bytes);
-        codec::decode_messages(model, payload, size, sink);
+        codec::decode_messages(model, source, payload.size(), size, sink);
     } catch (const cpress::Error& e) {
         result.error = e.what();
     }
@@ -230,10 +232,12 @@ void test_levels_and_memory() {
 }
 
 // The fewest bits a message can take, which bounds how far a payload can
-// expand. Counted on the generated stream and on a message of every type
-// with random fields: no message is coded in fewer bits than
-// min_coded_bits() says its type needs.
-void test_min_coded_bits_is_a_lower_bound() {
+// expand, and the most, which bounds how much payload one message reads.
+// Counted on the generated stream and on a message of every type with
+// random fields: no message is coded in fewer bits than min_coded_bits()
+// says its type needs, nor in more than a quarter of the decisions the
+// decoder's window keeps room for (codec/messages.hpp).
+void test_coded_bits_within_bounds() {
     const auto model = std::make_unique<MessageModel>(MessageModel::kMinLevel);
     NoCoder coder;
     auto code = [&](cpress::ByteView framed) {
@@ -248,12 +252,19 @@ void test_min_coded_bits_is_a_lower_bound() {
         static_cast<void>(model->code_message(coder, body));
         return coder.bits - before;
     };
+    std::uint64_t most = 0;
+    auto code_and_count = [&](cpress::ByteView framed) {
+        const std::uint64_t bits = code(framed);
+        most = std::max(most, bits);
+        return bits;
+    };
 
     const cpress::Bytes stream = itch_sample({.messages = 5'000, .seed = 0x817});
     cpress::ByteView left = stream;
     std::size_t too_few = 0;
     while (const itch::MessageLayout* layout = itch::framed_message_at(left)) {
-        if (code(left) < static_cast<std::uint64_t>(MessageModel::min_coded_bits(*layout))) {
+        if (code_and_count(left) <
+            static_cast<std::uint64_t>(MessageModel::min_coded_bits(*layout))) {
             ++too_few;
         }
         left = left.subspan(itch::kLengthPrefixBytes + layout->length);
@@ -262,11 +273,13 @@ void test_min_coded_bits_is_a_lower_bound() {
     std::mt19937_64 rng(0xA11);
     for (const itch::MessageLayout& layout : itch::kLayouts) {
         const cpress::Bytes message = random_itch_message(layout.type, rng);
-        if (code(message) < static_cast<std::uint64_t>(MessageModel::min_coded_bits(layout))) {
+        if (code_and_count(message) <
+            static_cast<std::uint64_t>(MessageModel::min_coded_bits(layout))) {
             ++too_few;
         }
     }
     CHECK(too_few == 0);
+    CHECK(most <= codec::kMostDecisionsPerMessage / 4);
 
     const std::uint64_t before = coder.bits;
     static_cast<void>(model->code_type(coder, itch::Market::kEscape));
@@ -333,7 +346,7 @@ void run_message_model_tests() {
     test_unknown_orders_cost_bits();
     test_place_beyond_limit_is_rejected();
     test_levels_and_memory();
-    test_min_coded_bits_is_a_lower_bound();
+    test_coded_bits_within_bounds();
     test_cheapest_message_takes_its_minimum();
 }
 

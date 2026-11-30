@@ -276,8 +276,9 @@ void test_decode_messages_limits() {
     const DecodePayload decode = [](cpress::ByteView payload, std::uint64_t size,
                                     cpress::Bytes& output) {
         itch::MessageModel model(kLevel);
+        codec::SpanSource source(payload);
         codec::VectorSink sink(output);
-        codec::decode_messages(model, payload, size, sink);
+        codec::decode_messages(model, source, payload.size(), size, sink);
     };
     const cpress::Bytes data = itch_sample({.messages = 200, .seed = 0x11D});
     check_decode_limits(decode, codec::kMaxMessageExpansion, data, message_payload(data, kLevel));

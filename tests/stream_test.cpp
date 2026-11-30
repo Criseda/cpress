@@ -119,7 +119,8 @@ private:
 // nowhere in what it writes. With blocks as small as the driver allows,
 // every message of a stream straddles an edge somewhere, the last block is
 // part full, and the source gives short counts; the payload is the one made
-// with a single block, and it decodes to the stream at every block size.
+// with a single block, and it decodes to the stream at every block size,
+// read in blocks of that size from a source that gives short counts too.
 void test_block_edges_change_nothing() {
     constexpr int kLevel = itch::MessageModel::kMinLevel;
     cpress::Bytes stream = itch_sample({.messages = 1'500, .seed = 0xED6E});
@@ -147,7 +148,8 @@ void test_block_edges_change_nothing() {
 
         RecordingSink decoded;
         itch::MessageModel model(kLevel);
-        codec::decode_messages(model, coded.all, stream.size(), decoded, block);
+        TrickleSource payload(coded.all);
+        codec::decode_messages(model, payload, coded.all.size(), stream.size(), decoded, block);
         CHECK(decoded.all == stream);
         // Handed over a block at a time: never much more than a block.
         CHECK(decoded.largest < block + itch::kMaxFramedBytes);
@@ -264,7 +266,8 @@ void test_crc32_in_pieces() {
 // The bitwise driver takes its input and gives its output a block at a
 // time, and the block edges are nowhere in the payload: coded in blocks of
 // a few bytes, with an empty block among them, the payload is the one
-// coded whole, and read back a few bytes at a time it decodes to the input.
+// coded whole, and read back a few bytes at a time, from a payload read in
+// blocks as small and given in short counts, it decodes to the input.
 // Mix10Flag both flags and prefetches, which pairs each byte with the next
 // across an edge.
 void test_bitwise_block_edges_change_nothing() {
@@ -291,7 +294,8 @@ void test_bitwise_block_edges_change_nothing() {
         CHECK(payload == whole);
 
         Model predictor(Model::kMinLevel);
-        codec::BitwiseDecoder decoder(predictor, whole, data.size());
+        TrickleSource source(whole);
+        codec::BitwiseDecoder decoder(predictor, source, whole.size(), data.size(), block);
         cpress::Bytes decoded(data.size());
         for (std::size_t at = 0; at < decoded.size(); at += block) {
             const std::size_t count = std::min(block, decoded.size() - at);
