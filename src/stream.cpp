@@ -3,6 +3,7 @@
 #include "cpress/stream.hpp"
 
 #include "checked_stream.hpp"
+#include "codec/buffer_stream.hpp"
 #include "container.hpp"
 #include "cpress/cpress.hpp"
 #include "cpress/io.hpp"
@@ -157,17 +158,23 @@ void compress_file(const fs::path& input, const fs::path& output, const Codec& c
     temporary.rename_to(output);
 }
 
-void decompress(ByteView archive, ByteSink& output) {
-    const Header header = read_header(archive);
+void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& output) {
+    std::array<std::uint8_t, kHeaderSize> head_bytes{};
+    const Header header = read_header(codec::read_head(archive, archive_size, head_bytes));
     const Codec& codec = detail::codec_of(header);
-    const ByteView payload = archive.subspan(kHeaderSize);
+    const std::uint64_t payload_size = archive_size - kHeaderSize;
 
     detail::ChecksumSink checked(output);
     if (codec.decode_stream != nullptr) {
-        codec.decode_stream(payload, header.original_size, checked);
+        codec.decode_stream(archive, payload_size, header.original_size, checked);
     } else {
-        if (header.original_size > std::numeric_limits<std::size_t>::max()) {
+        if (header.original_size > std::numeric_limits<std::size_t>::max() ||
+            payload_size > std::numeric_limits<std::size_t>::max()) {
             throw Error("archive is too large for this platform");
+        }
+        Bytes payload(static_cast<std::size_t>(payload_size));
+        if (codec::read_fully(archive, payload) != payload.size()) {
+            throw Error("the archive changed size while it was being read");
         }
         Bytes data;
         codec.decode(payload, header.original_size, data);
@@ -181,12 +188,18 @@ void decompress(ByteView archive, ByteSink& output) {
     }
 }
 
+void decompress(ByteView archive, ByteSink& output) {
+    codec::SpanSource source(archive);
+    decompress(source, archive.size(), output);
+}
+
 void decompress_file(const fs::path& archive, const fs::path& output) {
-    const Bytes bytes = read_file(archive);
+    const std::uint64_t size = detail::size_of_regular_file(archive);
+    detail::FileSource source(archive);
     const TemporaryOutput temporary(output);
     {
         FileSink data(temporary.file());
-        decompress(bytes, data);
+        decompress(source, size, data);
         data.close();
     }
     temporary.rename_to(output);

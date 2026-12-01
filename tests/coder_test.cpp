@@ -1,7 +1,10 @@
 // Arithmetic coder tests: size against the entropy bound, extreme
-// probabilities, and exact byte accounting.
+// probabilities, exact byte accounting, and the payload handed over a block
+// at a time.
 #include "check.hpp"
 
+#include "codec/buffer_stream.hpp"
+#include "codec/payload_window.hpp"
 #include "coder/arithmetic_coder.hpp"
 
 #include <cmath>
@@ -22,8 +25,26 @@ BitStream constant_p(const std::vector<int>& bits, std::uint32_t p12) {
     return {bits, std::vector<std::uint32_t>(bits.size(), p12)};
 }
 
+// True if the decoder reproduces every bit of `stream` from `payload` and
+// reads exactly the payload, handed over as PayloadWindow hands it: from
+// blocks of `block_bytes`, topped up before every decision to
+// kMostBytesPerDecision unread bytes, the most a decision can need.
+bool decodes_through_window(const BitStream& stream, const Bytes& payload,
+                            std::size_t block_bytes) {
+    codec::SpanSource source(payload);
+    codec::PayloadWindow window(source, payload.size(), coder::kMostBytesPerDecision, block_bytes);
+    coder::Decoder decoder(window.bytes());
+    bool all_match = true;
+    for (std::size_t i = 0; i < stream.bits.size(); ++i) {
+        window.top_up(decoder);
+        all_match = all_match && decoder.decode(stream.p12s[i]) == stream.bits[i];
+    }
+    return all_match && !decoder.overrun() && decoder.consumed() == payload.size();
+}
+
 // Encodes the stream, decodes it, and checks the decoder reproduces every bit
-// and reads exactly the payload. Returns the payload size.
+// and reads exactly the payload, whole and a block at a time. Returns the
+// payload size.
 std::size_t round_trip(const BitStream& stream) {
     Bytes payload;
     coder::Encoder encoder(payload);
@@ -40,6 +61,8 @@ std::size_t round_trip(const BitStream& stream) {
     CHECK(all_match);
     CHECK(!decoder.overrun());
     CHECK(decoder.consumed() == payload.size());
+    CHECK(decodes_through_window(stream, payload, 1));
+    CHECK(decodes_through_window(stream, payload, 5));
     return payload.size();
 }
 

@@ -9,10 +9,9 @@
 //
 // A codec that streams is measured file to file, as cpress runs it, and
 // never holds the input: the ITCH codec's benchmark is a day of market
-// data, 8.25 GB, and a word codec's peak is its model's and its archive's
-// alone. A file that is ITCH
-// messages and nothing else also gets its size per message, which is how
-// market data compressors are compared.
+// data, 8.25 GB, and a word codec's peak is its model's alone. A file that
+// is ITCH messages and nothing else also gets its size per message, which is
+// how market data compressors are compared.
 //
 // Timings on a desktop vary by several percent from run to run, more on a
 // processor with cores of two speeds. --cpu pins the child to one logical
@@ -23,6 +22,7 @@
 // model the operating system put on large pages, which the speed depends on
 // and the program cannot choose.
 #include "checked_stream.hpp"
+#include "codec/buffer_stream.hpp"
 #include "cpress/cpress.hpp"
 #include "cpress/io.hpp"
 #include "cpress/stream.hpp"
@@ -49,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -250,14 +251,13 @@ struct Measurement {
 
 // Records the archive of the first run, and checks that a later run made
 // the same one; says so if it did not.
-bool same_archive_as_first(Measurement& result, int run, const cpress::Bytes& archive) {
-    const std::uint32_t crc = cpress::crc32(archive);
+bool same_archive_as_first(Measurement& result, int run, std::uint64_t size, std::uint32_t crc) {
     if (run == 0) {
-        result.archive_size = archive.size();
+        result.archive_size = size;
         result.archive_crc32 = crc;
         return true;
     }
-    if (archive.size() == result.archive_size && crc == result.archive_crc32) return true;
+    if (size == result.archive_size && crc == result.archive_crc32) return true;
     std::cerr << "cpress-bench: run " << run + 1 << " made a different archive\n";
     return false;
 }
@@ -283,11 +283,19 @@ std::optional<Measurement> measure_in_memory(const fs::path& path, const cpress:
             std::cerr << "cpress-bench: ROUND TRIP MISMATCH\n";
             return {};
         }
-        if (!same_archive_as_first(result, run, archive)) return {};
+        if (!same_archive_as_first(result, run, archive.size(), cpress::crc32(archive))) return {};
         result.compress = std::min(result.compress, t1 - t0);
         result.decompress = std::min(result.decompress, t2 - t1);
     }
     return result;
+}
+
+// The size and the CRC-32 of the file at `path`, read a block at a time.
+std::pair<std::uint64_t, std::uint32_t> size_and_crc(const fs::path& path) {
+    cpress::detail::FileSource file(path);
+    cpress::Bytes block(cpress::codec::kBlockBytes);
+    while (file.read(block) != 0) {}
+    return {file.bytes(), file.crc()};
 }
 
 // A sink that keeps nothing.
@@ -325,10 +333,10 @@ private:
 // The same for a codec that streams, so that a file larger than memory can
 // be measured: the input is never held, and nor is a restored copy. The
 // compression is file to file, and its time includes reading the input and
-// writing the archive to the temporary directory. The decompression is of
-// the archive in memory, as decompress_file() holds it, into a sink that
-// keeps nothing. The round trip is checked by the size and the CRC-32 of
-// what came out, against those of `input`.
+// writing the archive to the temporary directory. The decompression reads
+// the archive a block at a time, as decompress_file() does, into a sink
+// that keeps nothing. The round trip is checked by the size and the CRC-32
+// of what came out, against those of `input`.
 std::optional<Measurement> measure_streamed(const fs::path& path, const Input& input,
                                             const cpress::Codec& codec, int repeat) {
     const TemporaryFile archive_file;
@@ -339,18 +347,19 @@ std::optional<Measurement> measure_streamed(const fs::path& path, const Input& i
         const auto t1 = Clock::now();
         if (run == 0) result.compress_peak_bytes = platform::peak_memory_bytes();
 
-        const cpress::Bytes archive = cpress::read_file(archive_file.path());
+        const auto [archive_size, archive_crc] = size_and_crc(archive_file.path());
         DiscardingSink discarded;
         cpress::detail::ChecksumSink restored(discarded);
         const auto t2 = Clock::now();
-        cpress::decompress(archive, restored);
+        cpress::detail::FileSource archive(archive_file.path());
+        cpress::decompress(archive, archive_size, restored);
         const auto t3 = Clock::now();
 
         if (restored.bytes() != input.size || restored.crc() != input.crc32) {
             std::cerr << "cpress-bench: ROUND TRIP MISMATCH\n";
             return {};
         }
-        if (!same_archive_as_first(result, run, archive)) return {};
+        if (!same_archive_as_first(result, run, archive_size, archive_crc)) return {};
         result.compress = std::min(result.compress, t1 - t0);
         result.decompress = std::min(result.decompress, t3 - t2);
     }

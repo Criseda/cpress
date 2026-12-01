@@ -1484,6 +1484,36 @@ Decompressing is as fast as before. Compressing a word codec takes
 about 10 ns a byte more, the second pass of the transform and the
 reads; `mix9` does not stream and runs as before.
 
+**The archive streamed.** Decompression now reads the archive a block at
+a time as well. The coder decodes from a window that is topped up
+between bytes (between messages for `itch`), never inside one, and that
+always holds at least the most the next byte or message can read. Every archive is
+the one above. On 30 November, on the same machine, quiet, decompressing
+`enwik9` from its `words4` archive with `cpress d` peaks at 5,429.3 MiB
+of private bytes, down from 5,565.0 with the archive held. Nearly all of
+it is the model. The ITCH day file of 30 December, one run each way:
+
+| Build | Size (bytes) | Archive CRC-32 | Compress ns/B | Decompress ns/B | Peak MiB, compressing | Peak MiB, decompressing |
+|---|---|---|---|---|---|---|
+| Archive held | 1,043,688,733 | `db4b8546` | 131.2 | 148.5 | 373.4 | 1,367.7 |
+| Archive streamed | 1,043,688,733 | `db4b8546` | 131.6 | 149.4 | 373.4 | 373.4 |
+
+On the 30 MB slice and the ITCH slice, interleaved with the build that
+held the archive, the fastest of three runs each way:
+
+| Codec | Archive held, ns/B | Archive streamed, ns/B |
+|---|---|---|
+| `mix9` | 418.5 / 531.3 | 418.8 / 527.0 |
+| `words` | 356.2 / 435.6 | 360.0 / 438.3 |
+| `words2` | 335.9 / 414.5 | 336.3 / 414.0 |
+| `words3` | 389.6 / 463.4 | 387.7 / 458.3 |
+| `words4` | 630.4 / 729.1 | 630.9 / 737.3 |
+| `itch` | 133.9 / 149.6 | 133.9 / 150.7 |
+
+`mix9` holds its archive as before. Its code is unchanged, so its 4 ns
+difference shows the size of the noise. `words4` decompresses about 1%
+slower, and the other word codecs, which run the same loop, no slower.
+
 The decompressor for the benchmark, `include/` and `src/` at `0bcbe83`
 with the note of the one-line build, zipped at deflate level 9, is
 122,807 bytes. Built from those files by the note's line for GCC 13.3, it

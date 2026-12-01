@@ -21,12 +21,13 @@
 // and decode_byte() do this, and mirror each other line by line.
 //
 // The driver works a block at a time, so that a codec can stream:
-// BitwiseEncoder takes the input in blocks, and BitwiseDecoder gives the
-// output in blocks, as a ByteSource. encode_bitwise and decode_bitwise run
-// them on whole buffers. Each of those comes in two forms. One takes a
-// predictor the caller has constructed, for models that need arguments; it
-// must be fresh, never used before. The other constructs a predictor that
-// needs none and calls the first.
+// BitwiseEncoder takes the input in blocks, and BitwiseDecoder reads its
+// payload in blocks and gives the output in blocks, as a ByteSource.
+// encode_bitwise and decode_bitwise run them on whole buffers. Each of
+// those comes in two forms. One takes a predictor the caller has
+// constructed, for models that need arguments; it must be fresh, never
+// used before. The other constructs a predictor that needs none and calls
+// the first.
 //
 // Payload layout: the arithmetic coder's output, then its four flush bytes.
 // There is no length field; the byte count in the container header says how
@@ -34,6 +35,7 @@
 #pragma once
 
 #include "codec/buffer_stream.hpp"
+#include "codec/payload_window.hpp"
 #include "coder/arithmetic_coder.hpp"
 #include "cpress/cpress.hpp"
 #include "cpress/stream.hpp"
@@ -257,10 +259,12 @@ void encode_bitwise(ByteView input, Bytes& output) {
     encode_bitwise(predictor, input, output);
 }
 
-// Decodes `size` bytes from `payload` with `predictor`, a block at a time:
-// the bytes BitwiseEncoder coded, as a source. The predictor must be freshly
-// constructed, as the encoder's was and with the same arguments, and it and
-// the payload must outlive this. Read it to its end, then call finish().
+// Decodes `size` bytes from the `payload_size` bytes of `payload` with
+// `predictor`, a block at a time: the bytes BitwiseEncoder coded, as a
+// source. The payload is read a block at a time too, between bytes
+// (PayloadWindow). The predictor must be freshly constructed, as the
+// encoder's was and with the same arguments, and it and the payload must
+// outlive this. Read it to its end, then call finish().
 //
 // Everything here comes from an untrusted archive, so it throws
 // cpress::Error unless:
@@ -270,8 +274,8 @@ void encode_bitwise(ByteView input, Bytes& output) {
 //   2. the decoder never reads past the payload (checked once per byte);
 //   3. the decoder consumes the payload exactly, so an appended byte is
 //      noticed (checked by finish()).
-// It allocates nothing: each byte goes where the reader asks. Errors are
-// thrown here, never from inside the coder or the model.
+// It allocates nothing after construction: each byte goes where the reader
+// asks. Errors are thrown here, never from inside the coder or the model.
 //
 // What these rules cannot do is tell a damaged payload from a compressed
 // one before it ends. Random bytes decode to a sample of what the model
@@ -282,10 +286,17 @@ void encode_bitwise(ByteView input, Bytes& output) {
 template <model::Predictor P>
 class BitwiseDecoder final : public ByteSource {
 public:
-    BitwiseDecoder(P& predictor, ByteView payload, std::uint64_t size)
-        : predictor_(&predictor), payload_(payload), decoder_(payload), left_(size) {
-        detail::require_within_expansion(size, payload.size(), kMaxExpansionFor<P>);
-    }
+    // A byte is at most a flag and eight bits: nine decisions.
+    static constexpr std::size_t kMostPayloadBytesPerByte = 9 * coder::kMostBytesPerDecision;
+
+    // `block_bytes` is for tests, to put the payload's block edges anywhere;
+    // it changes nothing decoded.
+    BitwiseDecoder(P& predictor, ByteSource& payload, std::uint64_t payload_size,
+                   std::uint64_t size, std::size_t block_bytes = kBlockBytes)
+        : predictor_(&predictor),
+          left_(checked_size(size, payload_size)),
+          payload_(payload, payload_size, kMostPayloadBytesPerByte, block_bytes),
+          decoder_(payload_.bytes()) {}
 
     // How many bytes are still to be decoded.
     [[nodiscard]] std::uint64_t left() const noexcept {
@@ -307,6 +318,7 @@ public:
                 payload_.size() - decoder_.consumed() + coder::kCodeBytes;
             detail::require_within_expansion(left_ - i, payload_left, kMaxExpansionFor<P>);
 
+            payload_.top_up(decoder_);
             if constexpr (model::Prefetching<P>) predictor.prefetch_from_match();
             const std::uint8_t byte = detail::decode_byte(predictor, decoder_);
             if (decoder_.overrun()) {
@@ -332,10 +344,16 @@ public:
     }
 
 private:
+    // Rule 1, before anything is read.
+    static std::uint64_t checked_size(std::uint64_t size, std::uint64_t payload_size) {
+        detail::require_within_expansion(size, payload_size, kMaxExpansionFor<P>);
+        return size;
+    }
+
     P* predictor_;  // not owned
-    ByteView payload_;
-    coder::Decoder decoder_;  // reads payload_
     std::uint64_t left_;
+    PayloadWindow payload_;
+    coder::Decoder decoder_;  // reads payload_.bytes(), then what top_up() hands it
 };
 
 // Appends `original_size` bytes decoded from `payload` with `predictor`,
@@ -343,7 +361,8 @@ private:
 // BitwiseDecoder.
 template <model::Predictor P>
 void decode_bitwise(P& predictor, ByteView payload, std::uint64_t original_size, Bytes& output) {
-    BitwiseDecoder<P> decoder(predictor, payload, original_size);
+    SpanSource source(payload);
+    BitwiseDecoder<P> decoder(predictor, source, payload.size(), original_size);
 
     // original_size is still only a claim: a corrupt header can pass rule 1
     // and ask for kMaxExpansionFor<P> times the payload. Reserve no more

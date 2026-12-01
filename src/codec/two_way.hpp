@@ -63,7 +63,8 @@ class DecodingCoder {
 public:
     static constexpr bool kDecoding = true;
 
-    // The payload must outlive the coder.
+    // The payload must outlive the coder, or until read_on() hands it
+    // another span.
     explicit DecodingCoder(ByteView payload) noexcept : decoder_(payload) {}
 
     void code(int& bit, std::uint32_t p12) noexcept {
@@ -74,8 +75,14 @@ public:
     [[nodiscard]] bool overrun() const noexcept {
         return decoder_.overrun();
     }
-    [[nodiscard]] std::size_t consumed() const noexcept {
+    [[nodiscard]] std::uint64_t consumed() const noexcept {
         return decoder_.consumed();
+    }
+    [[nodiscard]] std::size_t unread() const noexcept {
+        return decoder_.unread();
+    }
+    void read_on(ByteView window) noexcept {
+        decoder_.read_on(window);
     }
 
 private:

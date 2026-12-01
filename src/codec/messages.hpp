@@ -17,10 +17,9 @@
 // effort for them.
 //
 // Both directions stream: the encoder reads its input from a ByteSource
-// through a window that always holds the whole of the next message, and
-// both write to a ByteSink a block at a time. The decoder's payload is one
-// span: the coder reads from it bit by bit, and refilling it mid-bit would
-// put a call in the per-bit loop.
+// through a window that always holds the whole of the next message, the
+// decoder reads its payload through a PayloadWindow topped up between
+// messages, and both write to a ByteSink a block at a time.
 //
 // Payload layout: the arithmetic coder's output, then its four flush bytes,
 // as for the bitwise codecs. The level byte before it belongs to the codec
@@ -30,6 +29,7 @@
 #include "codec/bitwise.hpp"
 #include "codec/buffer_stream.hpp"
 #include "codec/input_window.hpp"
+#include "codec/payload_window.hpp"
 #include "codec/two_way.hpp"
 #include "coder/arithmetic_coder.hpp"
 #include "cpress/cpress.hpp"
@@ -87,6 +87,13 @@ inline constexpr std::uint64_t kMaxMessageExpansion =
      detail::kMostBytesPerCodedBit.bits - 1) /
     detail::kMostBytesPerCodedBit.bits;
 
+// The most decisions one message can code, for the decoder's PayloadWindow.
+// A message is at most kMaxMessageBytes long, and its type codes a fixed
+// list of symbols, each a nibble, a byte, or a number of at most eight
+// bytes after its length nibble: a few hundred decisions for the longest.
+// message_model_test.cpp holds every type to a quarter of this.
+inline constexpr std::size_t kMostDecisionsPerMessage = 4096;
+
 // The two functions below take a block size other than kBlockBytes only so
 // that tests can put a block edge wherever they like; it changes no byte of
 // what is written.
@@ -137,15 +144,18 @@ inline std::uint64_t encode_messages(itch::MessageModel& model, ByteSource& inpu
 //      size, on entry and for what is left after every message, which
 //      bounds the work by the size of the payload;
 //   5. the decoder never reads past the payload, and consumes it exactly.
-// Memory does not depend on original_size: the output leaves a block at a
-// time. Errors are thrown here, never from inside the coder or the model.
-inline void decode_messages(itch::MessageModel& model, ByteView payload,
-                            std::uint64_t original_size, ByteSink& output,
-                            std::size_t block_bytes = kBlockBytes) {
-    const std::uint64_t payload_size = payload.size();
+// The payload is the `payload_size` bytes `payload` gives. Memory does not
+// depend on original_size or payload_size: the payload is read and the
+// output leaves a block at a time. Errors are thrown here, never from
+// inside the coder or the model.
+inline void decode_messages(itch::MessageModel& model, ByteSource& payload,
+                            std::uint64_t payload_size, std::uint64_t original_size,
+                            ByteSink& output, std::size_t block_bytes = kBlockBytes) {
     detail::require_within_expansion(original_size, payload_size, kMaxMessageExpansion);
 
-    DecodingCoder coder(payload);
+    PayloadWindow window(payload, payload_size,
+                         kMostDecisionsPerMessage * coder::kMostBytesPerDecision, block_bytes);
+    DecodingCoder coder(window.bytes());
     OutputBlocks decoded(output, block_bytes);
     std::uint64_t produced = 0;
     while (produced < original_size) {
@@ -153,6 +163,7 @@ inline void decode_messages(itch::MessageModel& model, ByteView payload,
         detail::require_within_expansion(original_size - produced, payload_left,
                                          kMaxMessageExpansion);
 
+        window.top_up(coder);
         Bytes& block = decoded.block();
         const std::uint32_t type = model.code_type(coder, 0);
         if (type == itch::Market::kEscape) {
@@ -191,7 +202,7 @@ inline void decode_messages(itch::MessageModel& model, ByteView payload,
     if (coder.overrun()) {
         throw Error("corrupt archive: payload is shorter than the coder's header");
     }
-    if (coder.consumed() != payload.size()) {
+    if (coder.consumed() != payload_size) {
         throw Error("corrupt archive: payload has bytes left over");
     }
 }

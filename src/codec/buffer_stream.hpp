@@ -1,6 +1,7 @@
 // Blocks of bytes on their way between a codec and a ByteSource or a
-// ByteSink: the block size the streaming codecs use, a buffer as a source,
-// a vector as a sink, and output handed on a block at a time. A codec that
+// ByteSink: the block size the streaming codecs use, reading a source until
+// a buffer is full or the head of a payload, a buffer as a source, a vector
+// as a sink, and output handed on a block at a time. A codec that
 // streams is run on whole buffers through the first two, by the registry
 // and by tests.
 #pragma once
@@ -17,6 +18,27 @@ namespace cpress::codec {
 
 // How much is read from a source or handed to a sink at once.
 inline constexpr std::size_t kBlockBytes = std::size_t{1} << 20;
+
+// Fills `buffer` from `source` unless the source ends first, and returns
+// how much it filled: a source may give less than it is asked for and
+// still have more.
+inline std::size_t read_fully(ByteSource& source, std::span<std::uint8_t> buffer) {
+    std::size_t filled = 0;
+    while (filled < buffer.size()) {
+        const std::size_t count = source.read(buffer.subspan(filled));
+        if (count == 0) break;
+        filled += count;
+    }
+    return filled;
+}
+
+// Reads the start of the `size` bytes `source` gives into `buffer`: as many
+// as fit, and never more than `size`, so that a source holding more than
+// it was said to cannot lengthen a short payload. Returns what was read.
+inline ByteView read_head(ByteSource& source, std::uint64_t size, std::span<std::uint8_t> buffer) {
+    const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), size));
+    return buffer.first(read_fully(source, buffer.first(wanted)));
+}
 
 // Gives the bytes of a buffer, which must outlive it.
 class SpanSource final : public ByteSource {
