@@ -33,8 +33,8 @@ successor is underlined on all three, and lpaq9m on none: with
 kept today, with lpaq9m keeping its own. 1,764.3 MiB of peak.
 
 What the peak is made of, decompressing `enwik9` with codec 8: the model,
-5,416.5 MiB; the archive, which `decompress_file()` holds whole, 136.4
-MiB; and about 16 MiB more, the program and its buffers.
+5,416.5 MiB; the archive, which `decompress_file()` held whole until
+11e, 136.4 MiB; and about 16 MiB more, the program and its buffers.
 
 ## What is known
 
@@ -182,8 +182,11 @@ docs/stages/stage-11.md      this brief
 - [ ] CI green, clang-format and clang-tidy clean, no compiler warnings.
 - [ ] The write-up, README, roadmap and `cpress.hpp` updated.
 - [ ] Tag `v1.5`, then a pull request freezing codec 9.
-- [ ] The archive streamed (11e): every archive unchanged; peak memory
-      decompressing `enwik9` with codec 8.
+- [x] The archive streamed (11e): every archive unchanged; peak memory
+      decompressing `enwik9` with codec 8. Done in #34: 5,429.3 MiB of
+      private bytes, from 5,565.0 (the ITCH day file 373.4, from
+      1,367.7); decompressing as fast as before, `words4` about 1%
+      slower (737.3 against 729.1 ns a byte on the 30 MB slice).
 
 ## References
 
