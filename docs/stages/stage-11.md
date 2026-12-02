@@ -88,10 +88,60 @@ and 374 at level 22. A quarter of it, 2^24 bytes, cost 32,752 (+0.02%)
 with the tables above and freed 48 MiB: 147,423,530 bytes at 1,336.0
 MiB.
 
+**Run entries (D2), measured,** 1 and 2 December, with the prototype
+extended (`H:\c9`, local; switches in `H:\cpress-corpus\stage11\d2\`).
+A run entry is 4 bytes: a 16-bit check, a byte or a nibble, and how often
+it was seen, up to 40, where a state stops moving. A *byte run* holds a
+context that has seen one byte only; a *nibble run* holds any key whose
+nibble has gone one way only, which covers a branched context's second
+nibbles and the half of a byte run that still keeps to its path when the
+other half leaves it. Both are exact. At equal memory per table, slots
+only against slots and runs:
+
+| | Slots only | Byte runs | Byte and nibble runs |
+|---|---|---|---|
+| `e30`, 4 MiB a table | 5,961,916 | 5,896,674 | 5,859,246 (-1.72%) |
+| `enwik8`, 8 MiB a table | 18,976,815 | 18,782,690 | 18,649,670 (-1.72%) |
+
+On `enwik8` 12 MiB a table with runs beat level 20's 16 MiB by 0.95%:
+runs are worth about a doubling of the slots. Admitting a new context
+only where it displaces a weak entry gained nothing.
+
+On `enwik9`, within the budget, at 1,452.1 MiB of peak (order 3 and the
+word table 64 MiB each, the 6-byte classes 32, the six full tables 168
+each, level 22 otherwise, a 2^24-byte match buffer):
+
+| Full tables, slots / runs | `enwik9`, bytes | Against codec 8 |
+|---|---|---|
+| 168 / 0 (D1 alone) | 146,664,273 | +2.51% |
+| 126 / 42 | 144,810,395 | +1.22% |
+| 112 / 56 | 144,585,417 | +1.06% |
+| 84 / 84 | 144,511,146 | +1.01% |
+
+That reaches the floor, about 300,000 bytes under with the source
+zipped, and is 0.4% short of the target.
+
+**Runs cost time.** In tables of their own, a lookup reads a slot bucket
+and a run bucket, and every bit asks which it is in: 58% slower than
+slots only on `enwik8`. *Mixed lines* cost less: each 16-byte way of a
+line is a slot or a group of three run entries, so a key's slot and runs
+share one line, and a run is unpacked into a scratch slot that the bit
+loop reads as any slot. That is 0.18% larger than separate tables on
+`enwik9` (144,775,254, +1.19%), and about 20% slower than slots only on
+`enwik8`. On `enwik9` it ran at 702.9 and 778.7 ns a byte to codec 8's
+600.4 and 683.3, the machine in use. The profile puts the time in
+finding and settling the runs, about 22 times a byte; a search without
+branches saved nothing measurable.
+
+**The second layer (D4)** at 11 hash bits instead of 12 frees 65 MiB for
++0.08% on `enwik8`, and at 10 frees 97 MiB for +0.18%: about what the
+memory buys back in the tables.
+
 ## The choices
 
 The owner decided on 29 November: the target and its floor as
-recommended; codec 9 no slower than codec 8, not the frontier's times;
+recommended; codec 9 no slower than codec 8, not the frontier's times
+(amended on 2 December, once D2 was measured, to the frontier's times);
 and the archive streamed first, in its own pull request.
 
 **Target.** **Recommendation:** under lpaq9m's 1,542 MB of peak with the
@@ -113,6 +163,13 @@ on Windows, quiet. *The owner chose otherwise:* no slower than codec 8,
 tables miss the cache less, which pays for some of the work: on the
 machine in use, the 1,336 MiB variant above ran at about 600 and 660
 where level 25 ran at about 770 and 820.
+
+*Amended 2 December, the owner's decision:* D2 reaches the floor but not
+codec 8's speed, about 15% short with mixed lines, and the work it costs
+belongs to the idea. So the time limit is the frontier's, the
+recommendation above: compress under 868 and decompress under 898 ns a
+byte on `enwik9`, Windows, quiet. Codec 9 builds on mixed lines, which
+fit that with room; tables of their own are smaller but would not.
 
 **A new codec id.** Every candidate below but D3 changes predictions, so
 the result is codec 9. Codec 8 stays as it is, frozen, for whoever
@@ -174,8 +231,9 @@ docs/stages/stage-11.md      this brief
 - [ ] The design (11c) written here and taken by the owner.
 - [ ] Codec 9: decompressing `enwik9` peaks under 1,542 MB, and the
       total is under the target the owner chose.
-- [ ] The Windows record: compressing and decompressing no slower than
-      codec 8, interleaved with `v1.4`'s build on a quiet machine.
+- [ ] The Windows record: compressing under 868 and decompressing under
+      898 ns a byte on `enwik9`, on a quiet machine, interleaved with
+      `v1.4`'s build (amended 2 December; see Time).
 - [ ] Codecs 3 and 5 to 8 no slower than at `v1.4`.
 - [ ] Tests: each new component's own; codec 9's checksums, level byte
       and limits.
