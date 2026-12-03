@@ -233,6 +233,7 @@ void test_decode_bitwise_limits() {
     static_assert(codec::kMaxExpansionFor<model::Mix10Flag> == codec::kMaxFlaggedExpansion);
     static_assert(codec::kMaxExpansionFor<model::Mix11> == codec::kMaxFlaggedExpansion);
     static_assert(codec::kMaxExpansionFor<model::Mix12> == codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::Mix13> == codec::kMaxFlaggedExpansion);
     const DecodePayload decode_flagged = [](cpress::ByteView coded, std::uint64_t size,
                                             cpress::Bytes& output) {
         model::Mix10Flag predictor(model::Mix10Flag::kMinLevel);
@@ -670,6 +671,16 @@ constexpr ArchiveChecksums kWordsLayerChecksums{{
     {"itch messages", 0xb717f66c},
 }};
 
+constexpr ArchiveChecksums kWordsRunChecksums{{
+    {"empty", 0x136ef313},
+    {"one byte", 0xa8b30874},
+    {"zeros 64 KiB", 0x408410c6},
+    {"random 1 MiB", 0x846a5a94},
+    {"every byte value", 0xcea62a0f},
+    {"repetitive text", 0x5ab95e17},
+    {"itch messages", 0x6e35912a},
+}};
+
 void check_determinism(std::string_view codec_name, const ArchiveChecksums& checksums,
                        const std::vector<Sample>& inputs) {
     const cpress::Codec* codec = cpress::find_codec(codec_name);
@@ -701,6 +712,7 @@ void test_determinism(const std::vector<Sample>& inputs) {
     check_determinism("words2", kWordsFlagChecksums, inputs);
     check_determinism("words3", kWordsClassChecksums, inputs);
     check_determinism("words4", kWordsLayerChecksums, inputs);
+    check_determinism("words5", kWordsRunChecksums, inputs);
 }
 
 // Bytes needed to code `data` with the best possible order-0 model, i.e.
@@ -821,6 +833,7 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_level_byte<model::Mix10Flag>("words2", &words_payload_at<model::Mix10Flag>);
     test_level_byte<model::Mix11>("words3", &words_payload_at<model::Mix11>);
     test_level_byte<model::Mix12>("words4", &words_payload_at<model::Mix12>);
+    test_level_byte<model::Mix13>("words5", &words_payload_at<model::Mix13>);
     test_decodes_any_level<model::Mix6>("mix6", &bitwise_payload_at<model::Mix6>);
     test_decodes_any_level<model::Mix9>("mix9", &bitwise_payload_at<model::Mix9>);
     test_decodes_any_level<itch::MessageModel>("itch", &message_payload_at);

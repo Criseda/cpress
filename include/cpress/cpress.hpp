@@ -64,6 +64,10 @@
 //               layer of mixers and an APM (docs/stages/stage-10.md,
 //               section 2). The decoder allocates from 160.5 MiB at level
 //               10 to 5,416.5 MiB at 25. Frozen at v1.4.
+//   9   words5  As words4, with Mix13: Mix12 with run tables, which keep a
+//               context that has gone one way only in a few bits, and a
+//               level of 10 to 22 (docs/stages/stage-11.md). The decoder
+//               allocates from 161.1 MiB at level 10 to 1,426.0 MiB at 22.
 #pragma once
 
 #include <array>

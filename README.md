@@ -114,6 +114,7 @@ once shipped its output never changes.
 | `words2` | `words` with shortcuts: a byte the match model is sure of is coded as one decision, and the APMs and the mixer skip bits the model is already sure of | 8 |
 | `words3` | `words2` with byte classes: two contexts of the classes of recent bytes, mixer weights chosen per bit by them, and no order-6 table | 9 |
 | `words4` | `words3` with order 6 again and a second layer: two more mixers with weights chosen other ways, a mixer of the three, and a third APM. The smallest for text | 10 |
+| `words5` | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs | 11 |
 
 Every codec but `mix9` is asked for by name: `--codec words2`.
 
@@ -144,6 +145,11 @@ build-fuzz/cpress-fuzz corpus seeds -max_len=4096
 An input it reports reproduces with any compiler:
 `cpress-fuzz-replay <file>`.
 
+Defining `CPRESS_TEXT_ONLY` leaves out the codecs text never uses
+(`order0`, `mix6` and `itch`) and their sources. It is how the
+decompressor is built for the Large Text Compression Benchmark, which
+counts its zipped source.
+
 ## Use
 
 ```
@@ -170,12 +176,13 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   file round-trips through it, but only ITCH 5.0
   messages, each preceded by its 2-byte length as in Nasdaq's day files,
   compress well.
-- **The word codecs** (`words` to `words4`) also read and write a block at
+- **The word codecs** (`words` to `words5`) also read and write a block at
   a time, reading the input three times: to choose the dictionary, to
   measure the word stream, and to code it. They hold neither the input,
   the stream, the output nor the archive, so their model is nearly all
   the memory they need: 4,228 MiB (`words`) to 5,417 MiB (`words4`) at
-  its largest. `words4` peaks at 5,429 MiB decompressing `enwik9`.
+  its largest. `words4` peaks at 5,429 MiB decompressing `enwik9`;
+  `words5`, at most 1,426 MiB, peaks at 1,460 MiB.
 
 ## Benchmark
 
@@ -234,6 +241,7 @@ match the header.
 | 6 | `words2` | As `words`, with a flag before some bytes (frozen at `v1.2`) |
 | 7 | `words3` | As `words2`, with a larger model (frozen at `v1.3`) |
 | 8 | `words4` | As `words3`, with a larger model (frozen at `v1.4`) |
+| 9 | `words5` | As `words4`, with run tables and a level of 10 to 22 |
 
 <details>
 <summary><b>Each codec's payload in detail</b></summary>
@@ -300,6 +308,14 @@ section 2): two more mixers of the same inputs, one choosing its weights
 by the last two bytes and one by the word's length, a mixer of the three,
 and a third APM keyed by the last three bytes. Its model is 160.5 MiB at
 level 10 and 5,416.5 MiB at 25.
+
+`words5` codes the same stream with `words4`'s model in run tables
+([docs/stages/stage-11.md](docs/stages/stage-11.md), the design): a line
+of 64 bytes holds slots and groups of four run entries, and a context
+that has only gone one way is a run entry until it branches. Its final
+mixer's weights are chosen each bit by the runs the byte is still on.
+Its level counts two bytes of table per byte of the word stream; its
+model is 161.1 MiB at level 10 and 1,426.0 MiB at 22.
 
 </details>
 

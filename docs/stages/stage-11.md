@@ -218,23 +218,31 @@ driver was.
 
 ## The design (11c)
 
-Written 3 December from the record above, for the owner to take.
+Written 3 December from the record above; the owner took it the same
+day, with the decompressor's source zipped for text only. *Amended 3
+December, as built:* orders 1 and 2 hold runs too, which changed
+`enwik8` by 10 bytes and leaves codec 9 one table class; the level
+counts the word stream, not the input, which is what the model codes;
+and the final mixer's selection is made each bit, not each nibble
+(below, Fitting).
 
 **What codec 9 is.** `words5`: codec 8's transform and model with three
 changes and nothing else.
 
-1. The history tables of orders 3 to 7, the word, the bigram and both
-   class tables hold run entries beside their slots, in mixed lines.
-2. Those tables are sized by a level of codec 9's own (below), not at
-   one slot per input byte.
-3. The final mixer is selected by the highest of orders 3 to 7 whose
-   context is in a run, as well as by the bits of the byte.
+1. Every history table holds run entries beside its slots, in mixed
+   lines.
+2. The tables are sized by a level of codec 9's own (below), not at one
+   slot per input byte.
+3. The final mixer is selected, each bit, by the highest of orders 3 to
+   7 whose run the nibble is still on, the class of that run's count
+   (once, two or three times, four or more), and whether another order's
+   run is on its path too, as well as by the bits of the byte: 31
+   selections.
 
-Orders 1 and 2, the match model, the flags, the mixers, the APMs and the
-second layer are codec 8's. Only some of their sizes differ (below).
-The model is `Mix13`, codec 8's `ContextMix` with one more template
-parameter, `Runs`, which picks the table class for the nine tables and
-the final mixer's selection.
+The match model, the flags, the mixers, the APMs and the second layer
+are codec 8's. Only some of their sizes differ (below). The model is
+`Mix13`, codec 8's `ContextMix` with one more template parameter,
+`Runs`, which picks the table class and the final mixer's selection.
 
 **`RunTable`** (`src/model/run_table.hpp`) is a new class beside
 `HistoryTable`, with the same four calls (`select`, `prefetch`, `state`,
@@ -282,24 +290,24 @@ code, their bytes and their speed. The class works as follows.
   line's.
 
 **Memory.** Codec 9's level runs from 10 to 22.
-- At level 22 the nine tables get the following MiB, 1,232 in all.
-  Each level below halves every table.
+- At level 22 the tables but orders 1 and 2 get the following MiB,
+  1,232 in all. Each level below halves every one.
 
   | Order 3 | Order 4 | Orders 5, 6, 7 | Word | Bigram | 12-byte classes | 6-byte classes |
   |---|---|---|---|---|---|---|
   | 64 | 112 | 216 each | 64 | 192 | 128 | 24 |
 
 - `level_for_size` takes the smallest level whose tables hold at least
-  one byte per input byte. That is level 22 for `enwik9`, 19 for
-  `enwik8` and 17 for `e30`.
-- Orders 1 and 2 are sized as in codec 8 at the level, with order 2 at
-  2^19 slots at most.
+  two bytes per byte of the word stream it codes. The streams of
+  `enwik9`, `enwik8` and `e30` are 623,985,067, 61,608,160 and
+  19,145,931 bytes, so their levels are 22, 19 and 17.
+- Orders 1 and 2 have codec 8's slots at the level, with order 2 at
+  2^19 at most, in run tables.
 - The match buffer is 2^(level + 2) bytes, not 2^(level + 4).
 - The flag tables are as in codec 8 at the level, and the second layer
   keeps its 136 MiB.
 
-A test checks that `memory_bytes(22)` leaves room for the rest of the
-peak under 1,470.6 MiB.
+`memory_bytes(22)` is 1,426.0 MiB; a test pins it.
 
 **Fitting.** The scope rules out constants chosen on `enwik9`, and
 batches A to E above chose the division of the tables on it. The
@@ -313,6 +321,9 @@ Eight times the best is the table above. The same goes for the other
 choices:
 - the three-to-one rule for turning a slot into a group, the sum of
   counts, and the final mixer's selection were all chosen on `enwik8`;
+  the selection each bit, with the count's class and a second order,
+  made 18,239,580 there against 18,247,330 each nibble, and the count
+  in four classes nothing more;
 - order 2's cap costs 29 bytes on `enwik8` against 2^22 slots (2^18
   costs 273).
 
@@ -321,18 +332,20 @@ On `enwik9` the division chosen this way makes 143,997,198 bytes at
 `enwik9` itself, the best of which (orders 5 to 7 at 220, bigram and
 12-byte classes at 165) made 144,007,386.
 
-**Where that leaves the target.** The archive is 57,140 bytes under
-lpaq9m's total. Codec 8's source zipped to 122,807 bytes, and codec 9's
-will be a few KB more. That puts the total about 0.05% over the target
-and about 0.55% under the floor. No division of the tables tried closes
-that. What might:
-- the 11 MiB of the budget left unused;
-- the runs as context for the first layer's mixers, as they are for the
-  final one;
-- an order-2 APM selected by run.
+**Where that leaves the target.** With the selection each nibble, the
+archive was 143,997,177 bytes: with a zip near codec 8's 122,807, about
+0.05% over the target. Two things closed it:
+- **The selection each bit**, chosen on `enwik8` as above: 143,931,048
+  on `enwik9`, 66,129 bytes less (-0.046%), at the same peak.
+- **The source of text only.** The benchmark counts the decompressor's
+  zipped source. Codecs 1, 2 and 4 have sources of their own that text
+  never uses: `order0.hpp`, `mix6.hpp`, `src/itch/`, `messages.hpp` and
+  `two_way.hpp`. A build with `CPRESS_TEXT_ONLY` leaves them out, and
+  the zip of what it needs is 100,957 bytes (7-Zip, deflate at its
+  most). Every other build has every codec.
 
-None of these is measured. If they don't close it, codec 9 makes the
-floor, and the owner decides, as the target's paragraph says.
+That makes the total 144,032,005: 22,333 bytes under lpaq9m's
+144,054,338, the target.
 
 **Left out:**
 - runs in tables of their own: 0.03 to 0.08% smaller, but about 58%
@@ -345,12 +358,15 @@ floor, and the owner decides, as the target's paragraph says.
 
 **Tests.**
 - `RunTable` against `HistoryTable`, in a table too large for any
-  eviction: every `state()` equal, for the same keys and bits.
-- Both kinds of promotion.
-- A group's layout round trip.
-- The eviction rules, and that a key never selects the scratch slot.
-- Codec 9's checksums, level byte and limits.
-- The memory test above.
+  eviction: every `state()` equal, for the same keys and bits, through
+  both kinds of promotion and past the count's cap, and for 20,000
+  bytes from 64 contexts.
+- A run's count, and a trained slot outliving a flood of new runs in a
+  table of one line.
+- Every lookup inside its line, the line its prefetch reads.
+- Codec 9's checksums, level byte, limits, levels and memory.
+- `Mix13`'s hints: the keys prefetched are the keys used, and change no
+  byte.
 
 ## Scope
 
@@ -396,12 +412,16 @@ Out of scope:
 
 ```
 docs/stages/stage-11.md      this brief
+src/model/run_table.hpp      RunTable: slots and run entries in one line
+src/model/mix9.hpp           Mix13: ContextMix with Runs
+src/codecs.cpp               codec 9, words5; CPRESS_TEXT_ONLY
+tests/run_table_test.cpp     RunTable's tests
 ```
 
 ## Exit criteria
 
-- [ ] 11a and 11b: D1 and D2 measured on `enwik9` within the budget.
-- [ ] The design (11c) written here and taken by the owner.
+- [x] 11a and 11b: D1 and D2 measured on `enwik9` within the budget.
+- [x] The design (11c) written here and taken by the owner.
 - [ ] Codec 9: decompressing `enwik9` peaks under 1,542 MB, and the
       total is under the target the owner chose.
 - [ ] The Windows record: compressing under 868 and decompressing under
