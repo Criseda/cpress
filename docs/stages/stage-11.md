@@ -216,6 +216,142 @@ prefers size to memory.
 **recommendation:** its own pull request, first, as the streaming
 driver was.
 
+## The design (11c)
+
+Written 3 December from the record above, for the owner to take.
+
+**What codec 9 is.** `words5`: codec 8's transform and model with three
+changes and nothing else.
+
+1. The history tables of orders 3 to 7, the word, the bigram and both
+   class tables hold run entries beside their slots, in mixed lines.
+2. Those tables are sized by a level of codec 9's own (below), not at
+   one slot per input byte.
+3. The final mixer is selected by the highest of orders 3 to 7 whose
+   context is in a run, as well as by the bits of the byte.
+
+Orders 1 and 2, the match model, the flags, the mixers, the APMs and the
+second layer are codec 8's. Only some of their sizes differ (below).
+The model is `Mix13`, codec 8's `ContextMix` with one more template
+parameter, `Runs`, which picks the table class for the nine tables and
+the final mixer's selection.
+
+**`RunTable`** (`src/model/run_table.hpp`) is a new class beside
+`HistoryTable`, with the same four calls (`select`, `prefetch`, `state`,
+`update`). `HistoryTable` is not touched, so codecs 3 to 8 keep their
+code, their bytes and their speed. The class works as follows.
+
+- **A line** is 64 bytes: four ways of 16 bytes. A way whose byte 0 is
+  not 0 is a slot, as in `HistoryTable`. A way whose byte 0 is 0 is a
+  group of four run entries:
+  - bytes 1 to 8: four 16-bit keys, each a 14-bit check, a bit for
+    whether it is a byte run, and a bit for whether it is live;
+  - bytes 9 to 12: the four values;
+  - bytes 13 to 15: four 6-bit counts.
+  
+  A zeroed line is four empty groups.
+- **A run is exact.** A context that has gone one way only is in the
+  state its count gives on every node of its path, and in state 0 on
+  every other node (`state_table.hpp`). So a run predicts what slots
+  would have predicted. The count stops at 40, where that state stops
+  moving.
+- **A lookup** hashes the key once and reads one line. The 8-bit check
+  finds the key's slot. Failing that, the 14-bit check finds a live
+  entry: all four keys of a group come in one 8-byte load. Failing
+  both, the key gets a new entry with count 0.
+- **A run selected** is unpacked into a scratch slot. `state()` and
+  `update()` use it as they would any slot, so the per-bit loop is
+  unchanged. The next `select()` settles it:
+  - if the nibble kept to the run's path, the count goes up;
+  - if it left the path, the context gets a slot, the scratch slot's
+    states;
+  - a byte run whose first nibble left becomes a slot, plus a nibble
+    run for its second nibble;
+  - a byte run whose second nibble left keeps its first nibble, as a
+    nibble run.
+- **Eviction.** A way is worth what its slot has learned (node 1's
+  count, as in `HistoryTable`), or, if it is a group, the sum of its
+  counts.
+  - A new slot takes the way worth least.
+  - A new entry takes the weakest entry. If the weakest slot is worth
+    less than three times that entry's count, the slot becomes a group
+    instead.
+- **The line** is the top 32 bits of the hash times the number of
+  lines, shifted down by 32. So a table can be any whole number of
+  lines, not a power of two, and the checks come from bits below the
+  line's.
+
+**Memory.** Codec 9's level runs from 10 to 22.
+- At level 22 the nine tables get the following MiB, 1,232 in all.
+  Each level below halves every table.
+
+  | Order 3 | Order 4 | Orders 5, 6, 7 | Word | Bigram | 12-byte classes | 6-byte classes |
+  |---|---|---|---|---|---|---|
+  | 64 | 112 | 216 each | 64 | 192 | 128 | 24 |
+
+- `level_for_size` takes the smallest level whose tables hold at least
+  one byte per input byte. That is level 22 for `enwik9`, 19 for
+  `enwik8` and 17 for `e30`.
+- Orders 1 and 2 are sized as in codec 8 at the level, with order 2 at
+  2^19 slots at most.
+- The match buffer is 2^(level + 2) bytes, not 2^(level + 4).
+- The flag tables are as in codec 8 at the level, and the second layer
+  keeps its 136 MiB.
+
+A test checks that `memory_bytes(22)` leaves room for the rest of the
+peak under 1,470.6 MiB.
+
+**Fitting.** The scope rules out constants chosen on `enwik9`, and
+batches A to E above chose the division of the tables on it. The
+division above was chosen again on `enwik8`, at level 19 (an eighth of
+the tables). Its order there, best first:
+- 8, 14, 27, 27, 27, 8, 24, 16, 3 MiB: 18,247,340 bytes;
+- D3's shares scaled down: 18,258,534;
+- an equal split, 17 MiB each: 18,302,638.
+
+Eight times the best is the table above. The same goes for the other
+choices:
+- the three-to-one rule for turning a slot into a group, the sum of
+  counts, and the final mixer's selection were all chosen on `enwik8`;
+- order 2's cap costs 29 bytes on `enwik8` against 2^22 slots (2^18
+  costs 273).
+
+On `enwik9` the division chosen this way makes 143,997,198 bytes at
+1,459.7 MiB of peak. That is smaller than every division chosen on
+`enwik9` itself, the best of which (orders 5 to 7 at 220, bigram and
+12-byte classes at 165) made 144,007,386.
+
+**Where that leaves the target.** The archive is 57,140 bytes under
+lpaq9m's total. Codec 8's source zipped to 122,807 bytes, and codec 9's
+will be a few KB more. That puts the total about 0.05% over the target
+and about 0.55% under the floor. No division of the tables tried closes
+that. What might:
+- the 11 MiB of the budget left unused;
+- the runs as context for the first layer's mixers, as they are for the
+  final one;
+- an order-2 APM selected by run.
+
+None of these is measured. If they don't close it, codec 9 makes the
+floor, and the owner decides, as the target's paragraph says.
+
+**Left out:**
+- runs in tables of their own: 0.03 to 0.08% smaller, but about 58%
+  slower;
+- a smaller second layer (D4);
+- admitting a new context only where it displaces a weak one;
+- moving entries out of a group a slot takes;
+- weighing slots more or less than counts;
+- the entries as bit fields: the same bytes, 23% slower.
+
+**Tests.**
+- `RunTable` against `HistoryTable`, in a table too large for any
+  eviction: every `state()` equal, for the same keys and bits.
+- Both kinds of promotion.
+- A group's layout round trip.
+- The eviction rules, and that a key never selects the scratch slot.
+- Codec 9's checksums, level byte and limits.
+- The memory test above.
+
 ## Scope
 
 **11a. The record above,** extended as the candidates need.
