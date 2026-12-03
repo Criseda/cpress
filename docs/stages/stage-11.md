@@ -137,6 +137,43 @@ branches saved nothing measurable.
 +0.08% on `enwik8`, and at 10 frees 97 MiB for +0.18%: about what the
 memory buys back in the tables.
 
+**Mixed lines, made denser,** 2 and 3 December. A group of four entries
+instead of three, each with a 14-bit check, closes the gap to separate
+tables (`e30` at 4 MiB a table: 5,861,193 against 5,859,246). Three
+choices of what to evict help: a group is worth the sum of its counts,
+not the largest; a slot becomes a group when it is worth less than
+three times the weakest entry; and the final mixer is selected by the
+highest of orders 3 to 7 that is in a run, as well as by the bits of the
+byte. On `enwik8` at 12 MiB a table these are worth 0.10%, 0.07% and
+0.02%; on `enwik9` the last is worth 0.06%. The best division of the
+budget found, with all three:
+
+| Tables, MiB | `enwik9`, bytes | Peak, MiB |
+|---|---|---|
+| Order 2 at 2^19 slots; order 3 48; order 4 112; orders 5 to 7 210 each; word 64; bigram and 12-byte classes 180 each; 6-byte classes 24 | 144,036,013 | 1,465.7 |
+
+That is 18,325 bytes under lpaq9m's total before the source is zipped,
+and about 0.07% short of it after, if the zip is near codec 8's 122,807.
+
+The four entries must lie on byte boundaries. Packed as 30-bit fields,
+the same bytes cost 23% more time on `enwik8`; laid out as four 16-bit
+keys in one 8-byte load (a check, whether it is a byte run, whether it
+is live), then the four values and the four 6-bit counts, they take back
+most of that. Timed on a quiet machine, one run at a time, interleaved,
+ns a byte:
+
+| `enwik9` | Compress | Decompress | Peak, MiB |
+|---|---|---|---|
+| Codec 8 (`07905dc`) | 549.5, 551.3 | 638.3, 638.3 | 5,451.7 |
+| The configuration above | 759.0, 760.0 | 814.3, 814.4 | 1,465.6 |
+
+Inside the frontier's 868 and 898 by 12% and 9%. On `enwik8` at 16 MiB
+a table, slots only ran at 646 to 652 and 705 to 711; three entries of
+4 bytes, without the three choices, at 822 to 829 and 903 to 905; four
+with all three, as bit fields, at 1,048 to 1,051 and 1,105 to 1,108,
+and aligned at 906 and 960 to 966. Of that, the final mixer's selection
+costs about 3%, and the choices of what to evict nothing measurable.
+
 ## The choices
 
 The owner decided on 29 November: the target and its floor as
