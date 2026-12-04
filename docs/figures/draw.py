@@ -364,12 +364,12 @@ class Point:
     hollow: bool
 
 
-def place_labels(points, to_xy, box_of_point, area):
+def place_labels(points, to_xy, box_of_point, area, obstacles=()):
     """Puts each label beside its point, inside AREA, where it overlaps no
-    point and no label placed before it: right, left, above, below, then
-    the four corners, in that order of preference. Labels are placed in the
-    order of POINTS."""
-    taken = [box_of_point(*to_xy(p)) for p in points]
+    point, no box in OBSTACLES and no label placed before it: right, left,
+    above, below, then the four corners, in that order of preference.
+    Labels are placed in the order of POINTS."""
+    taken = [box_of_point(*to_xy(p)) for p in points] + list(obstacles)
     placed = []
     for p in points:
         x, y = to_xy(p)
@@ -482,6 +482,157 @@ def ratio_speed(theme):
     scatter_panel(svg, second_top, panel, decompress, "Decompressing", y_low, y_high)
     svg.text(PAD + 44, height - 18, "Filled: measured on this machine, each alone on one core. "
              "Hollow: the benchmark's own, timed on its machines.", theme.muted, size=12)
+    return svg
+
+
+# The size-against-memory figure: enwik9's total, the benchmark's measure,
+# against peak memory, with the memory frontier drawn as a line.
+
+
+@dataclass(frozen=True)
+class MemoryPoint:
+    label: str
+    megabytes: float  # the total: the archive and the zipped decompressor
+    memory: float  # peak, in MB
+    accent: bool
+    hollow: bool
+
+
+@dataclass(frozen=True)
+class Axis:
+    low: float
+    high: float
+    ticks: tuple  # (value, text) pairs
+    log: bool = False
+
+    def fraction(self, value):
+        """Where VALUE falls between LOW and HIGH, 0 to 1."""
+        scale = math.log10 if self.log else (lambda v: v)
+        return (scale(value) - scale(self.low)) / (scale(self.high) - scale(self.low))
+
+    def holds(self, value):
+        return self.low <= value <= self.high
+
+
+def memory_frontier(points):
+    """The points that no other beats on both counts, smaller in less
+    memory, in order of memory: the benchmark's memory frontier."""
+    frontier = []
+    for p in sorted(points, key=lambda p: (p.memory, p.megabytes)):
+        if not frontier or p.megabytes < frontier[-1].megabytes:
+            frontier.append(p)
+    return frontier
+
+
+def frontier_steps(frontier):
+    """The frontier as a staircase of (memory, megabytes) segments. It comes
+    down from above to its first point, since anything there with less
+    memory is larger than every point given, and runs on to the right of
+    its last."""
+    corners = [(frontier[0].memory, math.inf)]
+    for p, q in zip(frontier, frontier[1:]):
+        corners += [(p.memory, p.megabytes), (q.memory, p.megabytes)]
+    corners += [(frontier[-1].memory, frontier[-1].megabytes), (math.inf, frontier[-1].megabytes)]
+    return list(zip(corners, corners[1:]))
+
+
+def clip(segment, x_axis, y_axis):
+    """The part of an upright or level SEGMENT inside both axes' ranges, or
+    None."""
+    (xa, ya), (xb, yb) = segment
+    x_low, x_high = max(min(xa, xb), x_axis.low), min(max(xa, xb), x_axis.high)
+    y_low, y_high = max(min(ya, yb), y_axis.low), min(max(ya, yb), y_axis.high)
+    if x_low > x_high or y_low > y_high:
+        return None
+    return (x_low, y_low), (x_high, y_high)
+
+
+def memory_panel(svg, top, height, points, steps, title, x_axis, y_axis):
+    t = svg.theme
+    x0 = PAD + 56
+    x1 = WIDTH - PAD - 8
+    bottom = top + height
+
+    def to_xy(p):
+        return xy(p.memory, p.megabytes)
+
+    def xy(memory, megabytes):
+        return (x0 + x_axis.fraction(memory) * (x1 - x0),
+                bottom - y_axis.fraction(megabytes) * height)
+
+    svg.text(x0, top - 12, title, t.primary, size=13, weight=600)
+    for value, text in x_axis.ticks:
+        x, _ = xy(value, y_axis.low)
+        svg.line(x, top, x, bottom, t.grid)
+        svg.text(x, bottom + 18, text, t.muted, size=12, anchor="middle", numeric=True)
+    for value, text in y_axis.ticks:
+        _, y = xy(x_axis.low, value)
+        svg.line(x0, y, x1, y, t.grid)
+        svg.text(x0 - 8, y + 4, text, t.muted, size=12, anchor="end", numeric=True)
+    svg.line(x0, bottom, x1, bottom, t.axis)
+
+    lines = []
+    for segment in steps:
+        part = clip(segment, x_axis, y_axis)
+        if part is not None:
+            (xa, ya), (xb, yb) = xy(*part[0]), xy(*part[1])
+            svg.line(xa, ya, xb, yb, t.muted, width=1.5)
+            lines.append((min(xa, xb) - 2, min(ya, yb) - 2, max(xa, xb) + 2, max(ya, yb) + 2))
+
+    shown = [p for p in points if x_axis.holds(p.memory) and y_axis.holds(p.megabytes)]
+    # Grey first, so that cpress is drawn over anything it touches; labels
+    # cpress first, then from left to right. A label may rise into the air
+    # above the panel, clear of its title.
+    for p in sorted(shown, key=lambda p: p.accent):
+        svg.dot(*to_xy(p), t.accent if p.accent else t.other, hollow=p.hollow)
+    title_box = (x0, top - 26, x0 + text_width(title), top - 8)
+    placed = place_labels(sorted(shown, key=lambda p: (not p.accent, p.memory)), to_xy,
+                          lambda x, y: (x - DOT - 2, y - DOT - 2, x + DOT + 2, y + DOT + 2),
+                          (x0 + 2, top - 12, x1, bottom), obstacles=lines + [title_box])
+    for p, x, y, anchor in placed:
+        svg.text(x, y, p.label, t.primary if p.accent else t.secondary, size=12, anchor=anchor,
+                 weight=600 if p.accent else 400)
+
+
+def size_memory(theme):
+    rows = table("enwik9")
+    points = [MemoryPoint(r["label"], int(r["total_bytes"]) / 1e6, float(r["memory_mb"]),
+                          r["cpress"] == "yes", r["source"] != "here") for r in rows]
+    steps = frontier_steps(memory_frontier(points))
+    by_label = {p.label: p for p in points}
+    ours, theirs = by_label["words5"], by_label["drt|lpaq9m"]
+
+    title = "Where cpress sits: size against memory on enwik9"
+    subtitle = ("Megabytes with the zipped decompressor against peak memory: lower is smaller, "
+                "left uses less.")
+    wide = Axis(100, 100_000, tuple((10 ** e, f"{10 ** e:,}") for e in range(2, 6)), log=True)
+    sizes = Axis(120, 160, tuple((v, f"{v}") for v in range(120, 161, 5)))
+    near = Axis(1520, 1560, tuple((v, f"{v:,}") for v in range(1520, 1561, 10)))
+    close = Axis(144.0, 144.08, tuple((144 + i / 50, f"{144 + i / 50:.2f}") for i in range(5)))
+    first, second = 300, 150
+    first_top = PLOT_TOP + 22
+    second_top = first_top + first + 66
+    height = second_top + second + 82
+    shown = [p for p in points if sizes.holds(p.megabytes)]
+    svg = Svg(height, theme, title,
+              "The total of enwik9, archive and zipped decompressor, in megabytes, against peak "
+              "memory in megabytes, log scale, for every program in the benchmark from 120 to "
+              "160 MB and cpress: " +
+              "; ".join(f"{p.label} {p.megabytes:.3f} MB in {p.memory:,.0f} MB" for p in shown) +
+              ". A line marks the memory frontier, where no smaller program uses less memory; "
+              "a close-up shows words5 below and left of drt|lpaq9m.")
+    svg.heading(title, subtitle)
+    memory_panel(svg, first_top, first, points, steps,
+                 "Every program in the benchmark from 120 to 160 MB", wide, sizes)
+    gap_bytes = round((theirs.megabytes - ours.megabytes) * 1e6)
+    gap_memory = theirs.memory - ours.memory
+    memory_panel(svg, second_top, second, points, steps,
+                 f"Close up: {ours.label}, {gap_bytes:,} bytes smaller than {theirs.label} in "
+                 f"{gap_memory:.0f} MB less", near, close)
+    svg.text(PAD + 56, height - 38, "Peak memory, MB. Filled: measured on this machine. "
+             "Hollow: the benchmark's own.", theme.muted, size=12)
+    svg.text(PAD + 56, height - 18, "The line is the memory frontier: a program on it has none smaller "
+             "that uses less memory.", theme.muted, size=12)
     return svg
 
 
@@ -828,6 +979,7 @@ FIGURES = {
     "order-place": order_place,
     "understanding": understanding,
     "ratio-speed": ratio_speed,
+    "size-memory": size_memory,
     "stages": stages,
     "memory": memory,
     "itch-parts": itch_parts,

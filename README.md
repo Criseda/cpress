@@ -76,6 +76,16 @@ machine, each program alone on one core; hollow ones are the Large Text
 Compression Benchmark's own, timed on other machines. cpress codecs that
 another beats both on size and speed are left out.*
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/size-memory-dark.svg">
+  <img alt="The total of enwik9 with the zipped decompressor against peak memory, log scale, for every program in the Large Text Compression Benchmark from 120 to 160 MB. words5, 144.03 MB in 1,531 MB, is on the memory frontier, just below and left of drt|lpaq9m at 144.05 MB in 1,542 MB; a close-up separates the two." src="docs/figures/size-memory-light.svg">
+</picture>
+
+*Lower is smaller, left uses less memory. The line is the benchmark's
+memory frontier: a program on it has none smaller that uses less memory.
+`words5` takes drt|lpaq9m's place on it; `words4` is smaller, in almost
+four times the memory.*
+
 | Input | cpress | For comparison | Record |
 |---|---|---|---|
 | `enwik8`, the first 100 MB of English Wikipedia | **17,880,631 bytes**, 1.430 bits a byte (`words4`) | `mix9`: 19,687,838. mcm 0.83: 18,234,412 | [stage 10](docs/write-up.md#stage-10-codec-8-words4) |
