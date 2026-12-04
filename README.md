@@ -90,7 +90,7 @@ four times the memory.*
 |---|---|---|---|
 | `enwik8`, the first 100 MB of English Wikipedia | **17,880,631 bytes**, 1.430 bits a byte (`words4`) | `mix9`: 19,687,838. mcm 0.83: 18,234,412 | [stage 10](docs/write-up.md#stage-10-codec-8-words4) |
 | `enwik9`, the first 1 GB | **143,070,644 bytes**, 1.145 bits a byte (`words4`) | `mix9`: 165,953,692. With the decompressor, 143,193,451, under drt\|lpaq9m's 144,054,338 and faster both ways than its listed times. mcm 0.83: 144,854,575, faster | [stage 10](docs/write-up.md#stage-10-codec-8-words4) |
-| `enwik9` in 1.5 GB | **143,931,048 bytes**, 1.151 bits a byte (`words5`), decompressing in at most 1,460 MiB | With the decompressor, 144,032,220, under drt\|lpaq9m's 144,054,338 in less than its 1,542 MB, and faster both ways than its listed times | [stage 11](docs/write-up.md#stage-11-codec-9-words5) |
+| `enwik9` in 1.5 GB | **143,931,048 bytes**, 1.151 bits a byte (`words5`), decompressing in at most 1,460 MiB, at 725 ns a byte compressing and 789 decompressing | With the decompressor, 144,032,220, under drt\|lpaq9m's 144,054,338 in less than its 1,542 MB, and faster both ways than its listed times | [stage 11](docs/write-up.md#stage-11-codec-9-words5) |
 | A NASDAQ ITCH day, 8.25 GB, 268,744,780 messages | **3.884 bytes a message** (`itch`) | Every field a column, each `zstd -19`: 8.036. `xz -9`: 9.261 | [stage 5](docs/write-up.md#stage-5-market-data) |
 | Another day, not used in design | **3.843 bytes a message** | The columns: 7.901 | [stage 5](docs/write-up.md#stage-5-market-data) |
 
@@ -360,7 +360,7 @@ The full conventions are in [docs/style.md](docs/style.md).
 | 8 | Shortcuts: a predicted-byte flag, and work skipped where the model is sure | done: `words2`, `enwik9` 151,497,460 bytes and 112,714 for the decompressor, compressing 18% and decompressing 14% faster than `words` (target smaller than `words` and faster both ways) |
 | 9 | Past mcm 0.83: codec 7 | done, `v1.3`: `words3`, `enwik9` 144,613,104 bytes and 121,219 for the decompressor, 144,734,323 in all, compressing at 344.7 ns a byte and decompressing at 409.0 (target under 144,934,149 in all, compressing under 394 and decompressing under 898) |
 | 10 | Up the frontier: codec 8 | done, `v1.4`: `words4`, `enwik9` 143,070,644 bytes and 122,807 for the decompressor, 143,193,451 in all, compressing at 544.9 ns a byte and decompressing at 620.8 (target under 144,054,338 in all, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
-| 11 | Onto the memory frontier: codec 9 | done, `v1.5`: `words5`, `enwik9` 143,931,048 bytes and 101,172 for the decompressor, 144,032,220 in all, compressing at 813 ns a byte and decompressing at 867, peaking at 1,460.2 MiB (target under 144,054,338 in all and 1,542 MB, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
+| 11 | Onto the memory frontier: codec 9 | done, `v1.5`: `words5`, `enwik9` 143,931,048 bytes and 101,172 for the decompressor, 144,032,220 in all, compressing at 813 ns a byte and decompressing at 867, peaking at 1,460.2 MiB; since, the same archive at 725 and 789 (target under 144,054,338 in all and 1,542 MB, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
 
 ## Layout
 
