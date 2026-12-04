@@ -20,7 +20,8 @@ enough to follow any later section, and
 [the words used](#words-used-in-this-document), at the end, are there for
 a reader who starts in the middle. Each design that shipped is a *codec*
 with a name, `order0`, `mix6`, `mix9`, `itch`, `words`, `words2`,
-`words3` and `words4`, and an archive records which codec made it.
+`words3`, `words4` and `words5`, and an archive records which codec made
+it.
 
 The project has two results, and the second is the sentence above.
 
@@ -30,7 +31,10 @@ The project has two results, and the second is the sentence above.
   costs 1.430 bits of archive on average, where it took 8. On `enwik9`,
   the first gigabyte, it makes 143,070,644, which with its decompressor
   zipped would place 38th of the 238 programs in the Large Text
-  Compression Benchmark, faster both ways than the program above it. Its first design at that
+  Compression Benchmark, faster both ways than the program above it.
+  `words5` makes it 143,931,048 in a quarter of the memory: 38th as
+  well, smaller than the program below it in less memory than it, and
+  on all three of the benchmark's frontiers. Its first design at that
   level, `mix9`, made `enwik8` 19,687,838 bytes, 0.3% smaller than lpaq1,
   the well-known program of the same kind it follows
   [[2]](#references).
@@ -710,6 +714,7 @@ measured on other machines.
 | **cpress `words4`** | **17,880,631** | **644.2** | **826.2** |
 | **cpress `words3`** | **18,033,918** | **385.9** | **516.7** |
 | mcm 0.83, `-x11` | 18,234,412 | 377.1 | 373.4 |
+| **cpress `words5`** | **18,239,580** | **877.2** | **968.9** |
 | **cpress `words2`** | **18,838,765** | **337.2** | **457.9** |
 | **cpress `words`** | **18,846,644** | **374.1** | **475.9** |
 | **cpress `mix9`** | **19,687,838** | **454.9** | **575.7** |
@@ -798,6 +803,26 @@ frontier: smaller programs run in 1.6 GB, and `words4`, which streams,
 peaks at 5,840 MB decompressing `enwik9`, under mcm's 5,961 (appendix,
 stage 10; stage 10's brief).
 
+**The memory frontier.** The benchmark also underlines a program's
+memory when no smaller program needs less. drt|lpaq9m keeps that
+underline at 1,542 MB, and stage 11 took it with codec 9, `words5`:
+`words4`'s model in a quarter of the memory. Its tables were full, but
+not of what they seemed. At the end of `enwik9`, three slots in five
+in the fullest tables held a context that had only ever gone one way,
+and such a context is fully described by which way and how often: its
+bit-history states follow from those two (section 3). So `words5` keeps such a context as a **run**, 30 bits in
+a group of four that shares a cache line with the slots, and gives it
+slots only when it branches. A run predicts exactly what its slots
+would have, and on `enwik8`, at equal memory, runs were worth about a
+doubling of the tables. The final mixer also chooses its weights by
+which order's run the byte is still on. `words5` makes `enwik9`
+**143,931,048 bytes, 1.151 bits a byte**, at 813 ns a byte compressing
+and 867 decompressing, and peaks at 1,460 MiB (1,531 MB)
+decompressing it. With its decompressor's source zipped, for text only,
+the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
+table's rules, the time and memory of `words5` would all be underlined
+(appendix, stage 11).
+
 Measured here, lpaq1 and xz make the benchmark's sizes to the byte, and
 bzip2 the size of its row for version 1.0.3. gzip's differs by one byte,
 which the file name gzip keeps in its header would explain: here it was
@@ -885,7 +910,10 @@ The classical design is finished. What the stages measured and left:
   decodes 12% more slowly than `words2` (appendix, stage 9). Stage 10
   added order 6 back and a second layer of mixers: codec 8, `words4`,
   makes it in 143,070,644, 143,193,451 with its source, under drt|lpaq9m's
-  144,054,338, at 545 and 621 ns a byte (appendix, stage 10). Closing the gap to the top of the benchmark
+  144,054,338, at 545 and 621 ns a byte (appendix, stage 10). Stage 11
+  put that model in a quarter of the memory with runs: codec 9,
+  `words5`, makes it in 143,931,048 in 1,460 MiB, 144,032,220 with its
+  source (appendix, stage 11). Closing the gap to the top of the benchmark
   takes what cmix does: neural networks over hundreds of models, at
   several hundred times the running time [[7]](#references).
 - **For market data,** a new order's price against the best price levels
@@ -916,7 +944,7 @@ The classical design is finished. What the stages measured and left:
 | Bits a byte | Archive bits per input byte; the input has 8 | [1](#1-compression-is-prediction) |
 | Bucket, slot, check | A 64-byte group of four slots; a slot holds one context's statistics, and a check tells which context owns it | [2](#2-many-guesses-one-answer), [3](#3-remembering-more-than-a-count) |
 | Cache, cache line | The processor's small fast memories, and the 64 bytes they fetch at once | [4](#4-waiting-for-memory) |
-| Codec | One shipped design, named in the archive: `order0`, `mix6`, `mix9`, `itch`, `words`, `words2` | [How to read this](#how-cpress-works) |
+| Codec | One shipped design, named in the archive: `order0`, `mix6`, `mix9`, `itch`, `words` to `words5` | [How to read this](#how-cpress-works) |
 | Context, order *n* | What a model looks at to predict; order *n* means the last *n* bytes | [2](#2-many-guesses-one-answer) |
 | Context mixing | Many models' predictions combined by a learned mixer: the kind of compressor cpress is | [2](#2-many-guesses-one-answer) |
 | `enwik8`, `enwik9` | The first 100 MB and 1 GB of an English Wikipedia dump, the benchmark's files | [7](#7-where-cpress-sits) |
@@ -928,6 +956,7 @@ The classical design is finished. What the stages measured and left:
 | Nibble | Half a byte, four bits | [2](#2-many-guesses-one-answer) |
 | ns/B | Nanoseconds per byte of input; 300 ns/B is about 3.3 MB a second | [7](#7-where-cpress-sits) |
 | Prefetch | Asking for memory before it is needed, so the wait overlaps other work | [4](#4-waiting-for-memory) |
+| Run | A context that has only gone one way, kept as which way and how often instead of in slots | [7](#7-where-cpress-sits) |
 | State map | Learns the probability of a 1 after each bit-history state | [3](#3-remembering-more-than-a-count) |
 | Stretch, squash | ln(*p* / (1 − *p*)), probability to evidence, and its inverse | [2](#2-many-guesses-one-answer) |
 | Word transform | Replacing frequent words by short codes before the model sees the text | [6](#6-understanding-words) |
@@ -1520,6 +1549,83 @@ with the note of the one-line build, zipped at deflate level 9, is
 restores `enwik9` from its `words4` archive exactly. In all, 143,193,451
 bytes: 860,887 (0.60%) under
 drt|lpaq9m's 144,054,338, which would place cpress 38th.
+
+### Stage 11: codec 9, `words5`
+
+Codec 9 is codec 8's model with its history tables made run tables: a
+64-byte line holds four ways, each a slot or a group of four run entries,
+and a context that has only gone one way is a run entry until it
+branches. The tables but orders 1 and 2 are sized one by one, 1,232 MiB
+in all at the largest level, 22; the match model's buffer is a quarter of
+codec 8's; and the final mixer chooses its weights each bit by the
+highest of orders 3 to 7 whose run the byte is still on, how often that
+run was seen, and whether a second order's run is on it too
+([docs/stages/stage-11.md](stages/stage-11.md), the design). The
+prototype's rounds, the variants not kept among them, are in the brief.
+
+Sizes, every round trip checked:
+
+| File | `words5`, bytes | `words4`, bytes | Change |
+|---|---|---|---|
+| first 30 MB of `enwik8` | 5,848,580 | 5,686,639 | +2.85% |
+| `enwik8` | 18,239,580 | 17,880,631 | +2.01% |
+| `enwik9` | 143,931,048 | 143,070,644 | +0.60% |
+
+`words5`'s level is set by the word stream, two bytes of table for each
+of its bytes: 17 for the 30 MB slice, 19 for `enwik8` and 22 for
+`enwik9`, where `words4` runs at 25 on all three. Orders 1 and 2 aside,
+its tables are 38.5, 154 and 1,232 MiB there, where `words4`'s are 4,608
+on all three: the larger the file, the less `words5` gives up.
+
+`cpress-bench --cpu 2` on Windows 11, MSVC 19.51, the i9-12900K, the
+machine otherwise quiet, 4 December 2026, built at `b6b6f15`. `enwik9`
+is the faster of two runs each way, `enwik8` the fastest of three.
+
+| File | Codec | Size (bytes) | Bits/byte | Archive CRC-32 | Compress ns/B | Decompress ns/B | Peak MiB | Large pages MiB |
+|---|---|---|---|---|---|---|---|---|
+| `enwik8` | `words5` | 18,239,580 | 1.459 | `d733b096` | 969.2 | 1,021.8 | 350.3 | 246.0 |
+| `enwik9` | `words5` | 143,931,048 | 1.151 | `53196dfa` | 813.0 | 866.6 | 1,460.2 | 1,342.0 |
+
+Earlier that night, two runs of each codec interleaved, `words4` (`main`
+at `07905dc`) took 552.3 and 634.4 on `enwik9`: `words5` compresses 47%
+and decompresses 37% more slowly. Against drt|lpaq9m's listed times, 868
+and 898, it is 6.3% and 3.5% faster. The same day under WSL 2 with GCC
+13.3, `enwik8` the same way: 877.2 and 968.9 ns a byte.
+
+**Where the time goes.** In those runs `33cce5b`, which made the
+final mixer's selection with branches, took 825.0 and 893.2 on
+`enwik9`: 0.5% inside 898. On the 30 MB slice, interleaved runs:
+- The selection costs about 6% against none, which makes other bytes:
+  987 to 997 and 1,047 ns a byte. With branches, it asked each bit
+  which orders' runs the byte was still on, an answer that changes from
+  bit to bit. `b6b6f15` works out what each order would select once a
+  nibble, since a run's count does not change inside one, and chooses
+  each bit without branches: the same bytes, at 1,019 to 1,047 and
+  1,073 to 1,084 against 1,056 to 1,062 and 1,107 to 1,140.
+- Orders 1 and 2 in run tables cost about 4% in the prototype against
+  slots, for 330 bytes less on the slice and 21 on `enwik9`: 1,100 to
+  1,104 and 1,144 to 1,151 against 1,050 to 1,062 and 1,102 to 1,130.
+  Codec 9 keeps them, as the design took them.
+
+Codecs 3 and 5 to 8 are no slower: on the 30 MB slice, the fastest of
+three runs each way, `33cce5b` interleaved with `main` at `07905dc`.
+`b6b6f15` changes codec 9's code only.
+
+| Codec | `07905dc`, ns/B | `33cce5b`, ns/B |
+|---|---|---|
+| `mix9` | 429.3 / 537.5 | 425.4 / 536.7 |
+| `words` | 368.2 / 448.1 | 365.9 / 450.5 |
+| `words2` | 343.9 / 424.9 | 344.4 / 422.5 |
+| `words3` | 395.3 / 470.3 | 393.8 / 470.2 |
+| `words4` | 641.8 / 739.8 | 635.9 / 733.3 |
+
+The decompressor for the benchmark is built for text only: `include/`
+and `src/` at `b6b6f15` without the sources of codecs 1, 2 and 4, with
+the note of the one-line build, which defines `CPRESS_TEXT_ONLY`, zipped
+with 7-Zip at deflate's strongest settings: 101,172 bytes. Built from
+those files by the note's line for GCC 13.3, it restores `enwik9` from
+its `words5` archive exactly. In all, 144,032,220 bytes: 22,118 (0.015%)
+under drt|lpaq9m's 144,054,338, in less memory than its 1,542 MB.
 
 ## References
 

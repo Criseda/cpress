@@ -341,11 +341,27 @@ archive was 143,997,177 bytes: with a zip near codec 8's 122,807, about
   zipped source. Codecs 1, 2 and 4 have sources of their own that text
   never uses: `order0.hpp`, `mix6.hpp`, `src/itch/`, `messages.hpp` and
   `two_way.hpp`. A build with `CPRESS_TEXT_ONLY` leaves them out, and
-  the zip of what it needs is 100,957 bytes (7-Zip, deflate at its
+  the zip of what it needs is 101,172 bytes (7-Zip, deflate at its
   most). Every other build has every codec.
 
-That makes the total 144,032,005: 22,333 bytes under lpaq9m's
+That makes the total 144,032,220: 22,118 bytes under lpaq9m's
 144,054,338, the target.
+
+**As built, timed** (amended 4 December). At `33cce5b` codec 9 ran
+`enwik9` at 825.0 and 893.2 ns a byte, 0.5% inside 898: too close. Two
+things cost time the prototype's record above did not show (the 30 MB
+slice, quiet, interleaved):
+- **Orders 1 and 2 as run tables**, about 4% slower than slots, for 330
+  bytes less on `e30` and 21 on `enwik9`. Kept: they are the design the
+  owner took, and slots would make other bytes.
+- **The selection each bit**, about 6% against none: with branches, it
+  asked each bit which orders' runs the byte was still on, which is hard
+  to predict. `b6b6f15` works out each order's selection once a nibble
+  (a run's count does not change inside one) and chooses without
+  branches: the same bytes, about 3% faster.
+
+At `b6b6f15`, `enwik9` runs at 813.0 and 866.6, 6.3% and 3.5% inside,
+peaking at 1,460.2 MiB (1,531 MB); the source zip is 101,172 bytes.
 
 **Left out:**
 - runs in tables of their own: 0.03 to 0.08% smaller, but about 58%
@@ -422,16 +438,19 @@ tests/run_table_test.cpp     RunTable's tests
 
 - [x] 11a and 11b: D1 and D2 measured on `enwik9` within the budget.
 - [x] The design (11c) written here and taken by the owner.
-- [ ] Codec 9: decompressing `enwik9` peaks under 1,542 MB, and the
-      total is under the target the owner chose.
-- [ ] The Windows record: compressing under 868 and decompressing under
+- [x] Codec 9: decompressing `enwik9` peaks under 1,542 MB, and the
+      total is under the target the owner chose. 1,460.2 MiB (1,531 MB);
+      144,032,220 bytes, 22,118 under.
+- [x] The Windows record: compressing under 868 and decompressing under
       898 ns a byte on `enwik9`, on a quiet machine, interleaved with
-      `v1.4`'s build (amended 2 December; see Time).
-- [ ] Codecs 3 and 5 to 8 no slower than at `v1.4`.
-- [ ] Tests: each new component's own; codec 9's checksums, level byte
+      `v1.4`'s build (amended 2 December; see Time). 813.0 and 866.6 at
+      `b6b6f15`; interleaved with `main` at `07905dc` were `33cce5b`'s
+      runs, the same bytes (amended 4 December; see As built, timed).
+- [x] Codecs 3 and 5 to 8 no slower than at `v1.4`.
+- [x] Tests: each new component's own; codec 9's checksums, level byte
       and limits.
-- [ ] CI green, clang-format and clang-tidy clean, no compiler warnings.
-- [ ] The write-up, README, roadmap and `cpress.hpp` updated.
+- [x] CI green, clang-format and clang-tidy clean, no compiler warnings.
+- [x] The write-up, README, roadmap and `cpress.hpp` updated.
 - [ ] Tag `v1.5`, then a pull request freezing codec 9.
 - [x] The archive streamed (11e): every archive unchanged; peak memory
       decompressing `enwik9` with codec 8. Done in #34: 5,429.3 MiB of
