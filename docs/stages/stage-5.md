@@ -1199,7 +1199,9 @@ is the simpler.
   structure the design does not otherwise need.
 - **Timestamps** are 52.6% of the archive and close to noise. What is
   left would have to come from knowing which messages belong to one
-  event. Not explored.
+  event. Not explored here; measured after `v1.5`: every context tried
+  was worth at most 0.62% of the timestamps' bits, about a third of a
+  percent of the archive (the write-up's appendix, stage 5).
 - **`xz` in the fair baseline.** Measured on the slice only. If the
   write-up wants the strongest column baseline, run it on the day.
 - **The encoder's look-ahead,** as in stage 4.
