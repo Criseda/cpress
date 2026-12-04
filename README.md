@@ -17,8 +17,8 @@ predicted well. Written from scratch in C++20, with no dependencies.
 
 | Input | As it is | cpress | For comparison |
 |---|---|---|---|
-| `enwik8`, the first 100 MB of English Wikipedia | 100 MB | **18.8 MB** | `xz -9e` 24.7 MB, `zstd -22` 25.3 MB |
-| `enwik9`, the first gigabyte of it | 1,000 MB | **151.5 MB** | mcm 0.83, the next smaller program on the benchmark, 144.9 MB |
+| `enwik8`, the first 100 MB of English Wikipedia | 100 MB | **17.9 MB** | `xz -9e` 24.7 MB, `zstd -22` 25.3 MB |
+| `enwik9`, the first gigabyte of it | 1,000 MB | **143.1 MB** | mcm 0.83 144.9 MB; with its decompressor, cpress is under drt\|lpaq9m's 144.1 MB |
 | A day of NASDAQ ITCH market data | 8,251 MB | **1,044 MB** | every field a column, each `zstd -19`: 2,160 MB |
 
 The same engine does both. What differs is what the model knows:
