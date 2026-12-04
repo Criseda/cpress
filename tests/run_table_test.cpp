@@ -10,6 +10,7 @@
 #include "model/state_table.hpp"
 #include "model/table_allocator.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -153,7 +154,7 @@ void test_a_trained_slot_outlives_new_runs() {
     CHECK(!table.selected_scratch());
     const std::uint8_t trained = table.state(1);
     const std::uint32_t learned = model::zeros(trained) + model::ones(trained);
-    CHECK(learned > RunTable::kSlotToGroup && learned > RunTable::kGroupEntries);
+    CHECK(learned > std::max<std::size_t>(RunTable::kSlotToGroup, RunTable::kGroupEntries));
 
     for (std::uint64_t context = 1000; context < 2000; ++context) code_byte(table, context, 0x33);
     table.select(model::context_key(kTrained, kOrder, 0));

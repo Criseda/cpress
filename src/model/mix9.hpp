@@ -907,6 +907,19 @@ private:
     void select_slots() noexcept {
         const std::array<std::uint64_t, kTables> keys = table_keys(context_, marker_);
         for (std::size_t i = 0; i < kTables; ++i) tables_[i].select(keys[i]);
+        if constexpr (kRuns) select_runs();
+    }
+
+    // With runs: what each of orders 3 to 7 would make the selection for
+    // the nibble, 0 if it has no run (run_selection()).
+    void select_runs() noexcept
+        requires kRuns
+    {
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::uint32_t count = tables_[kFirstSizedTable + order].run_count();
+            run_selections_[order] =
+                count == 0 ? 0 : 1 + (order * kRunCountClasses) + run_count_class(count);
+        }
     }
 
     // With runs: the final mixer's weight sets for this bit. A run is on its
@@ -918,16 +931,19 @@ private:
     [[nodiscard]] std::size_t run_selection() const noexcept
         requires kRuns
     {
+        // Without branches: whether a run is on its path changes from bit
+        // to bit, and is hard to predict.
         std::size_t selection = 0;
         std::size_t on_path = 0;
-        for (std::size_t i = kFirstSizedTable; i < kOrderTables; ++i) {
-            const std::uint32_t count = tables_[i].run_count();
-            if (count == 0 || tables_[i].state(node_) == 0) continue;
-            ++on_path;
-            selection = 1 + ((i - kFirstSizedTable) * kRunCountClasses) + run_count_class(count);
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::size_t run = run_selections_[order];
+            const std::size_t on =
+                static_cast<std::size_t>(run != 0) &
+                static_cast<std::size_t>(tables_[kFirstSizedTable + order].state(node_) != 0);
+            on_path += on;
+            selection = on != 0 ? run : selection;
         }
-        if (on_path > 1) selection += kRunOrders * kRunCountClasses;
-        return selection;
+        return on_path > 1 ? selection + (kRunOrders * kRunCountClasses) : selection;
     }
 
     // A run's count, seen once, two or three times, or four or more.
@@ -970,6 +986,8 @@ private:
     std::size_t order2_hash_ = 0;  // with a second layer: this byte's other two weight sets
     std::size_t word_set_ = 0;     // and its third APM's context, over kByteDone
     std::size_t order3_hash_ = 0;
+    // With runs: select_runs()'s, for this nibble.
+    std::array<std::size_t, kRuns ? kRunOrders : 0> run_selections_{};
     std::uint32_t marker_ = kFirstNibble;  // which nibble is being coded; see context_key()
     std::uint32_t node_ = 1;               // position in that nibble's tree, 1 to 15
     std::uint32_t partial_ = 1;            // the byte's bits so far, after a leading 1

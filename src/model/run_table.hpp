@@ -194,7 +194,7 @@ public:
     // selected, or a run new to the table. Its path is the nodes whose
     // state is not 0.
     [[nodiscard]] std::uint32_t run_count() const noexcept {
-        return pending_ != Pending::kNone ? pending_count_ : 0;
+        return pending_ != Pending::None ? pending_count_ : 0;
     }
 
     // For tests.
@@ -242,10 +242,10 @@ private:
 
     // What the selected scratch slot stands for, until settle().
     enum class Pending : std::uint8_t {
-        kNone,        // a slot of the table is selected
-        kByteFirst,   // the first nibble of a byte run
-        kByteSecond,  // the second nibble of a byte run
-        kNibble,      // a nibble run
+        None,        // a slot of the table is selected
+        ByteFirst,   // the first nibble of a byte run
+        ByteSecond,  // the second nibble of a byte run
+        Nibble,      // a nibble run
     };
 
     // A key's place: its line, its check as a slot, and its check as an
@@ -364,7 +364,7 @@ private:
         pending_check_ = check;
         pending_count_ = run.count;
         pending_nibble_ = byte_run ? (run.value >> 4) : (run.value & 0xF);
-        pending_ = byte_run ? Pending::kByteFirst : Pending::kNibble;
+        pending_ = byte_run ? Pending::ByteFirst : Pending::Nibble;
         unpack(pending_nibble_, pending_count_);
     }
 
@@ -374,7 +374,7 @@ private:
         const Run run = get_entry(pending_entry_);
         pending_count_ = run.count;
         pending_nibble_ = run.value & 0xF;
-        pending_ = Pending::kByteSecond;
+        pending_ = Pending::ByteSecond;
         unpack(pending_nibble_, pending_count_);
     }
 
@@ -423,8 +423,8 @@ private:
     // learned is lost.
     void settle() noexcept {
         const Pending pending = pending_;
-        pending_ = Pending::kNone;
-        if (pending == Pending::kNone) return;
+        pending_ = Pending::None;
+        if (pending == Pending::None) return;
         const Run run = get_entry(pending_entry_);
         if (run.check != pending_check_) return;
         if (pending_count_ == 0) {
@@ -440,20 +440,20 @@ private:
     void settle_new(Pending pending) noexcept {
         const std::uint32_t coded = coded_nibble();
         switch (pending) {
-            case Pending::kByteFirst:
+            case Pending::ByteFirst:
                 first_nibble_ = coded;
                 byte_continues_ = true;
                 return;
-            case Pending::kByteSecond:
+            case Pending::ByteSecond:
                 put_entry(pending_entry_, {.check = pending_check_,
                                            .value = (first_nibble_ << 4) | coded,
                                            .count = 1,
                                            .byte_run = true});
                 return;
-            case Pending::kNibble:
+            case Pending::Nibble:
                 put_entry(pending_entry_, {.check = pending_check_, .value = coded, .count = 1});
                 return;
-            case Pending::kNone:
+            case Pending::None:
                 return;
         }
     }
@@ -461,7 +461,7 @@ private:
     // A run seen again, on its path: its count goes up, once per byte for a
     // byte run.
     void settle_kept(Pending pending, Run run) noexcept {
-        if (pending == Pending::kByteFirst) {
+        if (pending == Pending::ByteFirst) {
             first_nibble_ = pending_nibble_;
             byte_continues_ = true;
             return;
@@ -474,23 +474,23 @@ private:
     // the scratch slot's states, and what kept to the path stays a run.
     void promote(Pending pending, const Run& run) noexcept {
         switch (pending) {
-            case Pending::kNibble:
+            case Pending::Nibble:
                 put_entry(pending_entry_, {});
                 store_scratch(key_);
                 return;
-            case Pending::kByteFirst:
+            case Pending::ByteFirst:
                 put_entry(pending_entry_, {});
                 store_scratch(first_nibble_key_);
                 store_nibble_run(first_nibble_key_ | (kNibbleDone + pending_nibble_),
                                  run.value & 0xF, pending_count_);
                 return;
-            case Pending::kByteSecond:
+            case Pending::ByteSecond:
                 put_entry(pending_entry_, {.check = pending_check_,
                                            .value = first_nibble_,
                                            .count = std::min(pending_count_ + 1, kRunCap)});
                 store_scratch(key_);
                 return;
-            case Pending::kNone:
+            case Pending::None:
                 return;
         }
     }
@@ -595,7 +595,7 @@ private:
     std::size_t selected_ = 0;  // the slot state() and update() use
 
     // The run the scratch slot stands for, until settle().
-    Pending pending_ = Pending::kNone;
+    Pending pending_ = Pending::None;
     std::size_t pending_entry_ = 0;
     std::uint32_t pending_check_ = 0;
     std::uint32_t pending_count_ = 0;     // the times its nibble was seen before

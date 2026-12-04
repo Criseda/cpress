@@ -354,6 +354,7 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .encode_stream = &words_encode_stream<model::Mix12, kWordsLayerName>,
      .decode_stream = &words_decode_stream<model::Mix12, kWordsLayerName>},
     // Codec 9: codec 8 with run tables, in a quarter of the memory.
+    // Experimental until stage 11 is tagged.
     {.id = 9,
      .name = kWordsRunName,
      .summary = "words4, with run entries in its tables, in a quarter of the memory",
