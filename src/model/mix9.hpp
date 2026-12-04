@@ -700,6 +700,8 @@ public:
     [[nodiscard]] std::optional<int> forced_bit() const noexcept
         requires kShortcuts
     {
+        // (kByteDone | guess) >> 1 is the guess's first seven bits after the
+        // leading 1: the partial byte once seven bits have agreed with it.
         if (!excluded_.has_value() || partial_ != ((kByteDone | *excluded_) >> 1)) {
             return std::nullopt;
         }
@@ -911,7 +913,11 @@ private:
     }
 
     // With runs: what each of orders 3 to 7 would make the selection for
-    // the nibble, 0 if it has no run (run_selection()).
+    // the nibble, 0 if it has no run (run_selection()). For speed: a run's
+    // count is fixed for the nibble, so it is classed here, once, and
+    // run_selection(), every bit, only asks which runs are still on their
+    // path. This and run_selection() without branches made codec 9 about
+    // 3% faster.
     void select_runs() noexcept
         requires kRuns
     {
@@ -931,8 +937,10 @@ private:
     [[nodiscard]] std::size_t run_selection() const noexcept
         requires kRuns
     {
-        // Without branches: whether a run is on its path changes from bit
-        // to bit, and is hard to predict.
+        // Without branches, for speed: whether a run is on its path changes
+        // from bit to bit, and is hard to predict. So `&` where `&&` would
+        // branch, and the selection is a conditional move: orders rise, so
+        // the last on its path is the highest.
         std::size_t selection = 0;
         std::size_t on_path = 0;
         for (std::size_t order = 0; order < kRunOrders; ++order) {

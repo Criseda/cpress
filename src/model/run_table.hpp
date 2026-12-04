@@ -104,6 +104,66 @@ struct RunStates {
 inline constexpr RunStates kRunStates = make_run_states();
 static_assert(kRunStates.cap == kRunCap, "equal bits stop moving a state at the count cap");
 
+// ---- Four 16-bit lanes in one 64-bit word. ----
+//
+// An optimisation, and the only reason these exist. A group's four keys are
+// eight bytes in a row, so RunTable::find() loads them as one word and
+// compares all four with the key it wants at once, lane k holding entry k,
+// instead of entry by entry. Entry by entry, the search took about a tenth
+// of codec 9's time decoding enwik8. tests/run_table_test.cpp checks each
+// helper against the plain loop it stands for.
+inline constexpr int kLaneBits = 16;
+inline constexpr std::uint64_t kLanes = 0x0001'0001'0001'0001;  // 1 in each lane
+inline constexpr std::uint64_t kLaneTops = 0x8000 * kLanes;     // the top bit of each lane
+
+// Which lanes of `x` are 0: the top bit of each such lane, and no other bit.
+// Plainly, for each lane k, bit 16k + 15 = (lane k == 0). Without a loop, for
+// every lane at once:
+//
+//   x & kLow   the lane without its top bit, so that adding cannot carry
+//              into the next lane
+//   + kLow     sets the top bit unless the other 15 bits are all 0
+//   | x        sets it as well if the lane's own top bit was set
+//
+// so a lane's top bit is now 1 exactly when the lane is not 0. Inverting,
+// and keeping only the top bits, leaves those of the lanes that are.
+[[nodiscard]] constexpr std::uint64_t zero_lanes(std::uint64_t x) noexcept {
+    constexpr std::uint64_t kLow = ~kLaneTops;  // 0x7FFF in each lane
+    return ~(((x & kLow) + kLow) | x) & kLaneTops;
+}
+
+// The lanes' top bits, gathered into bits 0 to 3, lane k's into bit k.
+// Plainly, ((tops >> 15) & 1) | ((tops >> 30) & 2) | ((tops >> 45) & 4) |
+// ((tops >> 60) & 8), in one multiply instead. After the shift, lane k's
+// bit is at 16k. Multiplying by kGather adds copies of it 0, 15, 30 and 45
+// places up, and the one moved 15 * (3 - k) lands on bit 45 + k. No two of
+// the sixteen copies land on the same bit, so nothing carries, and bits 45
+// to 48 are the four lanes'.
+[[nodiscard]] constexpr std::uint32_t lane_bits(std::uint64_t tops) noexcept {
+    constexpr std::uint64_t kGather =
+        1 + (std::uint64_t{1} << 15) + (std::uint64_t{1} << 30) + (std::uint64_t{1} << 45);
+    return static_cast<std::uint32_t>(((tops >> 15) * kGather) >> 45) & 0xF;
+}
+
+// The lowest lane with a bit set in `bits`, which is not 0.
+[[nodiscard]] constexpr std::size_t first_lane(std::uint64_t bits) noexcept {
+    assert(bits != 0);
+    return static_cast<std::size_t>(std::countr_zero(bits)) / kLaneBits;
+}
+
+// `x` with its eight bytes in the opposite order: std::byteswap, from C++23.
+[[nodiscard]] constexpr std::uint64_t reverse_bytes(std::uint64_t x) noexcept {
+    std::uint64_t reversed = 0;
+    for (int i = 0; i < 8; ++i) reversed = (reversed << 8) | ((x >> (8 * i)) & 0xFF);
+    return reversed;
+}
+
+static_assert(lane_bits(zero_lanes(0x0000'1234'0000'8000)) == 0b1010);
+static_assert(lane_bits(zero_lanes(0x0000'0000'0000'0000)) == 0b1111);
+static_assert(lane_bits(zero_lanes(0xFFFF'8000'0001'7FFF)) == 0);
+static_assert(first_lane(0x8000'0000'0000'0000) == 3 && first_lane(0x0000'0000'0001'8000) == 0);
+static_assert(reverse_bytes(0x0102'0304'0506'0708) == 0x0807'0605'0403'0201);
+
 class RunTable {
 public:
     static constexpr std::size_t kSlotBytes = 16;
@@ -156,13 +216,14 @@ public:
             selected_ = (location.line * kWays) + first_set(found.slot_ways);
             return;
         }
-        std::size_t entry = 0;
-        if (found.entries != 0) {
-            entry = (location.line * kWays * kGroupEntries) + first_set(found.entries);
-        } else {
-            entry = claim_entry(key);
+        if (found.entries == 0) {
+            const std::size_t entry = claim_entry(location, kNone);
             put_entry(entry, {.check = location.entry_check, .byte_run = first_nibble});
+            select_new_run(entry, location.entry_check, first_nibble);
+            return;
         }
+        const std::size_t entry =
+            (location.line * kWays * kGroupEntries) + first_set(found.entries);
         select_run(entry, location.entry_check, first_nibble);
     }
 
@@ -225,6 +286,10 @@ private:
     static constexpr std::uint32_t kLiveBit = 0x8000;
     static constexpr std::uint64_t kMarkerMask = (std::uint64_t{1} << kMarkerBits) - 1;
     static constexpr std::size_t kNone = ~std::size_t{0};
+    // In each lane of a group's keys: the bits find() compares, the check
+    // and the live bit; and the live bit alone.
+    static constexpr std::uint64_t kKeyLanes = (kLiveBit | kEntryCheckMask) * kLanes;
+    static constexpr std::uint64_t kLiveLanes = kLiveBit * kLanes;
     static_assert(sizeof(Slot) * kWays == kCacheLineBytes, "a line is one cache line");
     static_assert(kCountsAt + ((kCountBits * kGroupEntries) / 8) == kSlotBytes,
                   "a group fills its way");
@@ -257,6 +322,9 @@ private:
         std::uint32_t entry_check;
     };
 
+    // The line is the top 32 bits of the hash times lines_, over 2^32: a
+    // multiply and a shift, which spread keys over any number of lines as
+    // evenly as hash % lines_ would, without its division.
     [[nodiscard]] Location locate(std::uint64_t key) const noexcept {
         const std::uint64_t hash = key * kHashMultiplier;
         const std::uint32_t check = static_cast<std::uint32_t>(hash >> 24) & 0xFF;
@@ -265,31 +333,45 @@ private:
                 .entry_check = static_cast<std::uint32_t>(hash >> 8) & kEntryCheckMask};
     }
 
-    // A bit per way of the line that is the key's slot, and a bit per entry
-    // that is its live run, way * kGroupEntries + entry. Without branches:
-    // that was no faster, but no slower, and says what is searched.
+    // Where find() found a key in its line, as bits.
     struct Found {
-        std::uint32_t slot_ways = 0;
-        std::uint32_t entries = 0;
+        std::uint32_t slot_ways = 0;  // bit i: way i of the line is the key's slot
+        std::uint32_t entries = 0;    // bit i * kGroupEntries + k: entry k of way i is its run
     };
 
+    // Searches the key's line. Plainly:
+    //
+    //   for each way of the line
+    //     if its check byte is the slot check, it is the key's slot
+    //     if it is a group, each entry that is live and has the entry check
+    //       is the key's run
+    //
+    // Optimised, as the search select() makes once a nibble in every table:
+    // a group's four entries are compared at once (live_matches()), and
+    // there are no branches, which measured no slower and no faster.
     [[nodiscard]] Found find(const Location& location) const noexcept {
         Found found;
-        const std::uint32_t wanted = location.entry_check | kLiveBit;
-        for (std::size_t way = 0; way < kWays; ++way) {
-            const std::size_t w = (location.line * kWays) + way;
-            const std::uint32_t tag = slots_[w][kCheckByte];
-            found.slot_ways |= static_cast<std::uint32_t>(tag == location.slot_check) << way;
-            const auto group = static_cast<std::uint32_t>(tag == 0);
-            const std::uint64_t keys = group_keys(w);
-            for (std::size_t k = 0; k < kGroupEntries; ++k) {
-                const auto entry_key =
-                    static_cast<std::uint32_t>(keys >> (16 * k)) & (kLiveBit | kEntryCheckMask);
-                const std::uint32_t hit = static_cast<std::uint32_t>(entry_key == wanted) & group;
-                found.entries |= hit << ((way * kGroupEntries) + k);
-            }
+        const std::uint64_t wanted = (location.entry_check | kLiveBit) * kLanes;
+        for (std::size_t i = 0; i < kWays; ++i) {
+            const std::size_t way = (location.line * kWays) + i;
+            const std::uint32_t check = slots_[way][kCheckByte];
+            found.slot_ways |= static_cast<std::uint32_t>(check == location.slot_check) << i;
+            found.entries |= live_matches(way, check, wanted) << (i * kGroupEntries);
         }
         return found;
+    }
+
+    // Four bits, one per entry of `way`, whose check byte is `check`: set
+    // where the entry is live and has the entry check. `wanted` is that
+    // check with the live bit, in every lane. 0 if the way is a slot, whose
+    // bytes are states, not keys.
+    [[nodiscard]] std::uint32_t live_matches(std::size_t way, std::uint32_t check,
+                                             std::uint64_t wanted) const noexcept {
+        // All ones if the way is a group, else 0: a mask in place of a branch.
+        const std::uint64_t if_group = std::uint64_t{0} - static_cast<std::uint64_t>(check == 0);
+        // A lane is 0 where its key, without the byte-run bit, is the one wanted.
+        const std::uint64_t differences = (group_keys(way) & kKeyLanes) ^ wanted;
+        return lane_bits(zero_lanes(differences) & if_group);
     }
 
     [[nodiscard]] static std::size_t first_set(std::uint32_t bits) noexcept {
@@ -306,10 +388,14 @@ private:
 
     // ---- A group's entries, by index: way * kGroupEntries + entry. ----
 
+    // A group's four keys as one word, entry k's in lane k, bits 16k to
+    // 16k + 15, on any machine: put_entry() stores each key low byte first,
+    // and a big-endian load would put the first byte at the top.
     [[nodiscard]] std::uint64_t group_keys(std::size_t way) const noexcept {
         std::uint64_t keys = 0;
-        std::memcpy(&keys, &slots_[way][kKeysAt], sizeof keys);
-        return keys;  // little-endian: entry k in bits 16k to 16k + 15
+        std::memcpy(&keys, &slots_[way][kKeysAt], sizeof keys);  // one load
+        if constexpr (std::endian::native == std::endian::big) keys = reverse_bytes(keys);
+        return keys;
     }
 
     [[nodiscard]] std::uint32_t group_counts(std::size_t way) const noexcept {
@@ -366,6 +452,18 @@ private:
         pending_nibble_ = byte_run ? (run.value >> 4) : (run.value & 0xF);
         pending_ = byte_run ? Pending::ByteFirst : Pending::Nibble;
         unpack(pending_nibble_, pending_count_);
+    }
+
+    // Selects the run just put in `entry`, new to the table. A shortcut, for
+    // speed: select_run() would read back what was just written. Nothing
+    // has been seen, so every state is 0.
+    void select_new_run(std::size_t entry, std::uint32_t check, bool first_nibble) noexcept {
+        pending_entry_ = entry;
+        pending_check_ = check;
+        pending_count_ = 0;
+        pending_nibble_ = 0;
+        pending_ = first_nibble ? Pending::ByteFirst : Pending::Nibble;
+        slots_[scratch()].fill(0);
     }
 
     // The second nibble of a byte run whose first nibble kept to its path:
@@ -503,9 +601,11 @@ private:
         slots_[way][kCheckByte] = check;
     }
 
+    // Keeps `nibble`, seen `count` times, as the nibble run of `key`.
     void store_nibble_run(std::uint64_t key, std::uint32_t nibble, std::uint32_t count) noexcept {
-        const std::size_t entry = claim_entry(key);
-        put_entry(entry, {.check = locate(key).entry_check, .value = nibble, .count = count});
+        const Location location = locate(key);
+        const std::size_t entry = claim_entry(location, find_entry(location));
+        put_entry(entry, {.check = location.entry_check, .value = nibble, .count = count});
     }
 
     // ---- Making room. ----
@@ -542,45 +642,70 @@ private:
         return least;
     }
 
-    // An entry for `key`, given its check and emptied: its own live entry,
-    // or the weakest of the line (the first, on a tie), or the first of a
-    // new group made of the weakest slot, if there are no groups or that
-    // slot is worth less than kSlotToGroup times the weakest count.
-    [[nodiscard]] std::size_t claim_entry(std::uint64_t key) noexcept {
-        const Location location = locate(key);
+    // The entry for a key at `location`, for the caller to fill: `own`, its
+    // live entry, unless that is kNone; else the line's first empty entry,
+    // since none is weaker; else, every entry being live, the weakest,
+    // unless the line has no groups, or has a slot worth less than
+    // kSlotToGroup times that entry's count. Then the weakest slot becomes
+    // an empty group, and its first entry is the one chosen.
+    [[nodiscard]] std::size_t claim_entry(const Location& location, std::size_t own) noexcept {
+        if (own != kNone) return own;
         const std::size_t first = location.line * kWays;
-        std::size_t chosen = find_entry(location);
-        if (chosen == kNone) {
-            std::size_t weakest = kNone;
-            std::uint32_t weakest_count = 0;
-            std::size_t weakest_slot = kNone;
-            for (std::size_t way = first; way < first + kWays; ++way) {
-                if (!is_group(way)) {
-                    if (weakest_slot == kNone ||
-                        priority(slots_[way]) < priority(slots_[weakest_slot])) {
-                        weakest_slot = way;
-                    }
-                    continue;
-                }
-                const std::uint32_t counts = group_counts(way);
-                for (std::size_t k = 0; k < kGroupEntries; ++k) {
-                    if (weakest == kNone || count_of(counts, k) < weakest_count) {
-                        weakest = (way * kGroupEntries) + k;
-                        weakest_count = count_of(counts, k);
-                    }
-                }
-            }
-            const bool make_group =
-                weakest == kNone || (weakest_slot != kNone && weakest_count > 0 &&
-                                     priority(slots_[weakest_slot]) < kSlotToGroup * weakest_count);
-            if (make_group) {
-                slots_[weakest_slot].fill(0);  // an empty group
-                weakest = weakest_slot * kGroupEntries;
-            }
-            chosen = weakest;
+        const std::size_t empty = first_empty_entry(first);
+        if (empty != kNone) return empty;
+
+        const Weakest weakest = weakest_of_line(first);
+        assert(weakest.entry != kNone || weakest.slot != kNone);
+        assert(weakest.entry == kNone || weakest.count > 0);  // all live
+        const bool make_group = weakest.entry == kNone ||
+                                (weakest.slot != kNone &&
+                                 priority(slots_[weakest.slot]) < kSlotToGroup * weakest.count);
+        if (!make_group) return weakest.entry;
+        slots_[weakest.slot].fill(0);  // an empty group
+        return weakest.slot * kGroupEntries;
+    }
+
+    // The first entry of the line whose count is 0, or kNone. An entry is
+    // live exactly while its count is not 0, so a group's four live bits
+    // answer at once, for speed: looking for the weakest count first, which
+    // unpacks every count, cost more.
+    [[nodiscard]] std::size_t first_empty_entry(std::size_t first) const noexcept {
+        for (std::size_t way = first; way < first + kWays; ++way) {
+            if (!is_group(way)) continue;
+            const std::uint64_t empty = ~group_keys(way) & kLiveLanes;  // a top bit per empty entry
+            if (empty != 0) return (way * kGroupEntries) + first_lane(empty);
         }
-        put_entry(chosen, {.check = location.entry_check});
-        return chosen;
+        return kNone;
+    }
+
+    // The line's entry of lowest count and its slot of lowest priority(),
+    // the first of each on a tie, or kNone where it has none.
+    struct Weakest {
+        std::size_t entry = kNone;
+        std::uint32_t count = 0;  // the entry's
+        std::size_t slot = kNone;
+    };
+
+    [[nodiscard]] Weakest weakest_of_line(std::size_t first) const noexcept {
+        Weakest weakest;
+        for (std::size_t way = first; way < first + kWays; ++way) {
+            if (!is_group(way)) {
+                if (weakest.slot == kNone ||
+                    priority(slots_[way]) < priority(slots_[weakest.slot])) {
+                    weakest.slot = way;
+                }
+                continue;
+            }
+            const std::uint32_t counts = group_counts(way);
+            for (std::size_t k = 0; k < kGroupEntries; ++k) {
+                const std::uint32_t count = count_of(counts, k);
+                if (weakest.entry == kNone || count < weakest.count) {
+                    weakest.entry = (way * kGroupEntries) + k;
+                    weakest.count = count;
+                }
+            }
+        }
+        return weakest;
     }
 
     // The live entry of `location`'s key in its line, or kNone.

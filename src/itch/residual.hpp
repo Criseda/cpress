@@ -44,7 +44,10 @@ namespace detail {
 }
 
 // 0, -1, 1, -2, 2, ... to 0, 1, 2, 3, 4, ...; `d` is two's complement in 64
-// bits. And its inverse.
+// bits. And its inverse. Without a branch: d << 1 is 2d, and
+// 0 - (d >> 63) is all ones if d is negative and 0 if not, so a negative d
+// becomes ~(2d), which is -2d - 1. unzigzag() undoes it with bit 0 as the
+// sign.
 [[nodiscard]] constexpr std::uint64_t zigzag(std::uint64_t d) noexcept {
     return (d << 1) ^ (std::uint64_t{0} - (d >> 63));
 }

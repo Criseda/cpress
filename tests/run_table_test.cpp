@@ -1,7 +1,8 @@
 // RunTable tests: a context predicts from its run exactly what it would from
 // a slot, through every kind of promotion and up to the count cap; a run is
-// counted; a well-trained slot outlives a flood of new contexts; and
-// a lookup and its prefetch read one line, inside the table.
+// counted; a well-trained slot outlives a flood of new contexts; a lookup
+// and its prefetch read one line, inside the table; and the helpers that
+// search a group's four keys at once give what the loops they replace give.
 #include "check.hpp"
 
 #include "model/context_table.hpp"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -191,9 +193,62 @@ void test_a_lookup_reads_its_line() {
     }
 }
 
+// The lane helpers give what the plain loops in their comments give, for
+// every word made of lanes at the edges (0, 1, the top bit, all ones and
+// their neighbours) and for random words.
+void test_lane_helpers_match_plain_loops() {
+    const auto lane = [](std::uint64_t word, std::size_t k) {
+        return (word >> (k * model::kLaneBits)) & 0xFFFF;
+    };
+    const auto check_word = [&](std::uint64_t word) {
+        std::uint64_t zero_tops = 0;
+        std::uint32_t zero_bits = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            if (lane(word, k) == 0) {
+                zero_tops |= std::uint64_t{0x8000} << (k * model::kLaneBits);
+                zero_bits |= 1U << k;
+            }
+        }
+        bool same = model::zero_lanes(word) == zero_tops;
+        same = same && model::lane_bits(zero_tops) == zero_bits;
+        if (zero_tops != 0) {
+            const auto first = static_cast<std::size_t>(std::countr_zero(zero_bits));
+            same = same && model::first_lane(zero_tops) == first;
+        }
+        return same;
+    };
+
+    constexpr std::array<std::uint64_t, 7> kEdges{0, 1, 0x7FFE, 0x7FFF, 0x8000, 0x8001, 0xFFFF};
+    bool same = true;
+    for (const std::uint64_t a : kEdges) {
+        for (const std::uint64_t b : kEdges) {
+            for (const std::uint64_t c : kEdges) {
+                for (const std::uint64_t d : kEdges) {
+                    same = same && check_word(a | (b << 16) | (c << 32) | (d << 48));
+                }
+            }
+        }
+    }
+    // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed keeps the test reproducible.
+    std::mt19937_64 rng(11);
+    for (int i = 0; i < 100'000; ++i) {
+        // A random word, and the same with random lanes cleared, so that
+        // zero lanes are common.
+        const std::uint64_t word = rng();
+        const std::uint64_t cleared_lanes = rng();
+        std::uint64_t cleared = word;
+        for (std::size_t k = 0; k < 4; ++k) {
+            if (((cleared_lanes >> k) & 1) != 0) cleared &= ~(std::uint64_t{0xFFFF} << (16 * k));
+        }
+        same = same && check_word(word) && check_word(cleared);
+    }
+    CHECK(same);
+}
+
 }  // namespace
 
 void run_run_table_tests() {
+    test_lane_helpers_match_plain_loops();
     test_runs_predict_what_slots_would();
     test_random_contexts_predict_what_slots_would();
     test_a_run_is_known();
