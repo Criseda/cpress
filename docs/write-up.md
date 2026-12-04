@@ -925,8 +925,9 @@ The classical design is finished. What the stages measured and left:
 - **For market data,** a new order's price against the best price levels
   of its stock (−0.5%), and executions named by their place in a queue at
   each price (at most about half a percent). The timestamps, half the
-  archive, are the open question: what is left in them would have to come
-  from knowing which messages belong to one event.
+  archive, were measured after `v1.5` and are close to noise: every
+  context tried, the order's age among them, was worth 0.6% of their
+  bits, a third of a percent of the archive (appendix, stage 5).
 - **For speed,** the arithmetic itself, which stage 7 profiled: the
   history tables, the state maps and the two APMs take most of it, and
   fetching the second APM's next curve early makes compressing 3 to 6%
@@ -1257,6 +1258,41 @@ variant of the design measured beside it.
 `enwik8` through `itch`, which is not market data and goes through the
 escape a byte at a time, makes 24,703,610 bytes, 1.976 bits a byte, and
 round-trips.
+
+**The timestamps, after `v1.5`.** Stage 5 left open whether the
+timestamps, half the archive, could be predicted from which messages
+belong to one event. A throwaway probe, outside the repository, read the
+whole of day 1 and coded each gap with one estimator under several sets of
+contexts: a context mixer of the gap's bit width and its top 8 bits below
+the leading one, the bits below those counted as sent raw. With codec 4's
+four contexts it makes 16.20 bits a timestamp, where codec 4 makes 16.33:
+
+| Part of a timestamp | Bits |
+|---|---|
+| The gap's bit width | 2.95 |
+| Its top 8 bits below the leading one | 7.59 |
+| The bits below those | 5.66 |
+
+The low byte of a gap of 16 bits or more carries 8.0000 bits of entropy
+in 8. Of the timestamps, 50.00% are even and 10.00%, 1.00% and 0.10% are
+multiples of 10, 100 and 1,000: no rounding. 1.24% of gaps are zero, so
+the messages of one event rarely share a time, and 97.3% of tracking
+numbers are 0.
+
+Added to codec 4's contexts, each in turn and then all at once:
+
+| Contexts | Bits | Change |
+|---|---|---|
+| Codec 4's | 16.200 | |
+| The stock's own last gap, and the time since its last message | 16.161 | −0.24% |
+| All known before the timestamp: the stock's clock, its last two types, the tracking number and its clock, runs of zero gaps, three types, the stock itself, and the gap predicted by the stock's, the tracking number's and the stream's last interval | 16.115 | −0.53% |
+| And the order's: its age, its last message, and the gap predicted by its stock's last order lifetime, which would need the order coded before the timestamp | 16.100 | −0.62% |
+
+At best a third of a percent of the archive, less than the price levels
+that stage 5 left out at half a percent. The gaps are close to those of
+many independent senders: their rate is predictable, and codec 4's
+contexts follow it; the nanosecond each message arrives at is not. Not
+worth a codec id.
 
 ### Stage 6: the text compressors on `enwik8`
 
