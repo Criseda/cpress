@@ -823,6 +823,11 @@ the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
 table's rules, the time and memory of `words5` would all be underlined
 (appendix, stage 11).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/size-memory-dark.svg">
+  <img alt="The total of enwik9 with the zipped decompressor against peak memory, log scale, for every program in the Large Text Compression Benchmark from 120 to 160 MB. words5, 144.03 MB in 1,531 MB, is on the memory frontier, just below and left of drt|lpaq9m at 144.05 MB in 1,542 MB; a close-up separates the two." src="figures/size-memory-light.svg">
+</picture>
+
 Measured here, lpaq1 and xz make the benchmark's sizes to the byte, and
 bzip2 the size of its row for version 1.0.3. gzip's differs by one byte,
 which the file name gzip keeps in its header would explain: here it was

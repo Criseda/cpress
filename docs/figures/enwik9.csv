@@ -1,0 +1,65 @@
+# enwik9 (1,000,000,000 bytes): the benchmark's total, the compressed size
+# plus the zipped decompressor, against peak memory in MB (10^6 bytes).
+# source "ltcb": the Large Text Compression Benchmark, updated 17 November
+# 2026, https://mattmahoney.net/dc/text.html: every program in its main
+# table whose total is under 160,000,000 bytes, with its Mem column, which
+# it measured on its own machines. Every program under 160 MB is here so
+# that the memory frontier, no smaller program in less memory, is exact
+# wherever the figure draws it.
+# source "here": cpress on Windows 11, MSVC 19.51, i9-12900K, by
+# cpress-bench --cpu 2, its peak in MiB times 1.048576. words4, codec 8:
+# 143,070,644 bytes and the 122,807-byte zip at 0bcbe83, peaking at
+# 5,452.2 MiB at 07905dc on 3 December 2026. words5, codec 9: 143,931,048
+# bytes and the 101,172-byte text-only zip at b6b6f15, peaking at
+# 1,460.2 MiB on 4 December 2026.
+label,cpress,source,program,total_bytes,memory_mb
+words4,yes,here,"cpress 1.4, --codec words4",143193451,5717
+words5,yes,here,"cpress 1.5, --codec words5",144032220,1531
+cmix-neif,no,ltcb,"cmix-neif 2.0",89346392,9770
+cmix-views,no,ltcb,"cmix-views 1.0",90515901,14005
+cmix-wolf-p14,no,ltcb,"cmix-wolf-p14",90735088,9750
+cmix-neif-beehive,no,ltcb,"cmix-neif-beehive",90763792,9750
+ex-girlfriend,no,ltcb,"ex-girlfriend 1.0",91778237,10204
+makimono,no,ltcb,"makimono 1.0",95793872,9970
+cmix-lex-transformer,no,ltcb,"cmix-lex-transformer",95836613,9765
+zmix,no,ltcb,"zmix 1.0",96096261,9370
+rata-cmix,no,ltcb,"rata-cmix 1.0.0",96849689,9537
+fx2-cmix-t-ft8,no,ltcb,"fx2-cmix-t-ft8",96945005,9681
+fx2-cmix-transformer,no,ltcb,"fx2-cmix-transformer",96996198,9547
+fractal-zip,no,ltcb,"fractal-zip",97617144,9999
+tufazip,no,ltcb,"tufazip v2",105388353,73748
+DNA-4,no,ltcb,"DNA-4",105554360,21250
+altxs,no,ltcb,"altxs 1.0.0",106924811,88000
+nncp,no,ltcb,"nncp v3.2",107261318,7600
+fx-deepmix,no,ltcb,"fx-deepmix",107828411,10233
+cmix-obias,no,ltcb,"cmix-obias 18 Aug 2026",108009834,9836
+cmix,no,ltcb,"cmix v21",108244767,30950
+forge-cmix,no,ltcb,"forge-cmix v2",109079343,8505
+cmix-lex,no,ltcb,"cmix-lex",109190109,9407
+fx3-cmix,no,ltcb,"fx3-cmix",109190129,9686
+jax-compress,no,ltcb,"jax-compress",113393442,41900
+tensorflow-compress,no,ltcb,"tensorflow-compress v4",113597696,45360
+cmix-hp,no,ltcb,"cmix-hp 10 Jun 2021",113712798,6873
+fast-cmix,no,ltcb,"fast-cmix",113746218,8027
+starlit,no,ltcb,"starlit 31 May 2021",114951433,10233
+phda9,no,ltcb,"phda9 1.8",116587793,6319
+gmix,no,ltcb,"gmix v1",122518098,3751
+paq8px,no,ltcb,"paq8px_v206fix1",125099359,28151
+durilca,no,ltcb,"durilca'kingsize",127783295,13000
+fxv,no,ltcb,"fxv v1",129299169,1628
+cmve,no,ltcb,"cmve 0.2.0",130184645,19963
+paq8hp12any,no,ltcb,"paq8hp12any",132375726,1850
+drt|emma,no,ltcb,"drt|emma 1.23",135522772,3800
+gleipnir,no,ltcb,"gleipnir 1.2.0",141463498,5006
+zpaq,no,ltcb,"zpaq 6.42",142257365,14000
+drt|lpaq9m,no,ltcb,"drt|lpaq9m",144054338,1542
+mcm,no,ltcb,"mcm 0.83",144934149,5961
+nanozip,no,ltcb,"nanozip 0.09a",149328821,32000
+cadapt,no,ltcb,"cadapt 0.12.0",150273521,661
+xwrt,no,ltcb,"xwrt 3.2",151223933,1691
+fp8,no,ltcb,"fp8 v3",153238244,1192
+WinRK,no,ltcb,"WinRK 3.03",156391589,800
+ppmonstr,no,ltcb,"ppmonstr J",157049402,1700
+stc,no,ltcb,"stc",157388188,11874
+zcm,no,ltcb,"zcm 0.93",159363208,3100
+slim,no,ltcb,"slim 23d",159842292,1700
