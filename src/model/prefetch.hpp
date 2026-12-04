@@ -7,9 +7,10 @@
 // never used costs a little memory traffic, never a wrong value, so a
 // prefetch cannot change what a model predicts.
 //
-// This is the one preprocessor conditional in model code: each compiler
-// spells the hint its own way, and a compiler with neither spelling gets a
-// function that does nothing, which is correct, only slower.
+// One of the two preprocessor conditionals in model code, with
+// always_inline.hpp: each compiler spells the hint its own way, and a
+// compiler with neither spelling gets a function that does nothing, which
+// is correct, only slower.
 #pragma once
 
 #if defined(__GNUC__) || defined(__clang__)

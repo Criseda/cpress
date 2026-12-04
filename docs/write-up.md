@@ -816,8 +816,9 @@ slots only when it branches. A run predicts exactly what its slots
 would have, and on `enwik8`, at equal memory, runs were worth about a
 doubling of the tables. The final mixer also chooses its weights by
 which order's run the byte is still on. `words5` makes `enwik9`
-**143,931,048 bytes, 1.151 bits a byte**, at 813 ns a byte compressing
-and 867 decompressing, and peaks at 1,460 MiB (1,531 MB)
+**143,931,048 bytes, 1.151 bits a byte**, at 725 ns a byte compressing
+and 789 decompressing (813 and 867 at `v1.5`, the same archive), and
+peaks at 1,460 MiB (1,531 MB)
 decompressing it. With its decompressor's source zipped, for text only,
 the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
 table's rules, the time and memory of `words5` would all be underlined
@@ -929,7 +930,11 @@ The classical design is finished. What the stages measured and left:
 - **For speed,** the arithmetic itself, which stage 7 profiled: the
   history tables, the state maps and the two APMs take most of it, and
   fetching the second APM's next curve early makes compressing 3 to 6%
-  faster without changing a byte (#15). The decoder still waits for
+  faster without changing a byte (#15). After `v1.5` codec 9 became 8 to
+  9% faster with the same archives (appendix, stage 11); most of what is
+  left is its run tables (#39) and its mixers, which vector instructions
+  could speed up, at the price of a second code path or of a newer
+  processor to run on (#38). The decoder still waits for
   memory. Given the true bytes to fetch ahead with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
   nibble's buckets alone were about half of that: issue #19 is a table
@@ -1631,6 +1636,45 @@ with 7-Zip at deflate's strongest settings: 101,172 bytes. Built from
 those files by the note's line for GCC 13.3, it restores `enwik9` from
 its `words5` archive exactly. In all, 144,032,220 bytes: 22,118 (0.015%)
 under drt|lpaq9m's 144,054,338, in less memory than its 1,542 MB.
+
+**Faster since, the same archives.** After `v1.5`, codec 9 was profiled
+by counting instructions exactly (callgrind, under WSL 2 with GCC 13.3,
+decoding the first 4 MB of `enwik8`), since VTune's samples varied by about
+12% from run to run on this machine. It ran 57.12 G instructions; at
+`2958c32`, 45.68 G, with every archive of every codec unchanged:
+- A run table compares a group's four keys at once, as the four 16-bit
+  lanes of one word, and no longer searches twice or reads back a run
+  it has just written: 57.12 to 52.03 G. Taking the line's first empty
+  entry from the keys' live bits, before unpacking any count: 51.82 G.
+  Readable forms of the same code: 51.75 G.
+- The mixers' update with a decaying rate fits 32 bits exactly, with
+  the error times the rate worked out once: 48.33 G.
+- The state maps' update inlined at every call, where GCC and MSVC both
+  kept it a call, eleven times a bit: 45.68 G.
+- Each product of the mixers' dot product in 32 bits cost 0.5 G under
+  GCC and was not kept.
+
+Then `cpress-bench --cpu 2` on Windows, MSVC 19.51, the machine
+otherwise quiet, 4 December 2026, `2958c32` interleaved with `v1.5`'s
+`main` at `579e122`: the fastest of three runs on the 30 MB slice, two on
+the ITCH slice and one on `enwik9`, every archive identical.
+
+| Codec | File | `579e122`, ns/B | `2958c32`, ns/B |
+|---|---|---|---|
+| `mix6` | 30 MB slice | 340.3 / 364.3 | 338.5 / 362.9 |
+| `mix9` | 30 MB slice | 417.9 / 524.1 | 418.8 / 525.8 |
+| `words` | 30 MB slice | 361.8 / 439.7 | 352.3 / 437.4 |
+| `words2` | 30 MB slice | 336.9 / 413.3 | 335.6 / 414.2 |
+| `words3` | 30 MB slice | 384.8 / 463.4 | 382.9 / 458.7 |
+| `words4` | 30 MB slice | 636.2 / 727.6 | 629.0 / 721.4 |
+| `words5` | 30 MB slice | 1,002.7 / 1,050.4 | 910.1 / 963.6 |
+| `itch` | ITCH slice | 133.0 / 150.0 | 132.6 / 150.6 |
+| `words5` | `enwik9` | 799.6 / 852.5 | 724.7 / 788.6 |
+
+`words5` is 9.4% faster compressing `enwik9` and 7.5% decompressing it,
+in the same 1,459.7 MiB at most; `enwik8`, the fastest of three, 863.1
+and 930.6. The other codecs share some of this code, and moved
+by about 1% at most.
 
 ## References
 

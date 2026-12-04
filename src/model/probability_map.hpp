@@ -24,6 +24,7 @@
 // lpaq1 (2007), where it also maps bit-history states to probabilities.
 #pragma once
 
+#include "model/always_inline.hpp"
 #include "model/predictor.hpp"
 
 #include <algorithm>
@@ -97,7 +98,11 @@ public:
     }
 
     // Learns `bit` at the context of the last p12().
-    void update(int bit) noexcept {
+    //
+    // Always inlined, for speed: a model updates every map every bit, and
+    // GCC and MSVC both kept this a call. Inlined, codec 9 decoded 4 MB of
+    // enwik8 in 5.5% fewer instructions (GCC, callgrind).
+    CPRESS_ALWAYS_INLINE void update(int bit) noexcept {
         assert(bit == 0 || bit == 1);
         // 64 bits: the products are below kP22One * 2^kMapRateBits = 2^38.
         // A step is less than the distance it covers, because every rate is
