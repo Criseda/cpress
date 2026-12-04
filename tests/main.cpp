@@ -29,6 +29,7 @@ int main(int argc, char** argv) {
     run_probability_map_tests();
     run_table_allocator_tests();
     run_history_table_tests();
+    run_run_table_tests();
     run_match_model_tests();
     run_apm_tests();
     run_mix9_tests();

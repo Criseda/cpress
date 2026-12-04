@@ -28,6 +28,7 @@ using model::Mix10;
 using model::Mix10Flag;
 using model::Mix11;
 using model::Mix12;
+using model::Mix13;
 using model::Mix9;
 
 static_assert(model::Predictor<Mix9>);
@@ -86,6 +87,35 @@ static_assert(Mix12::kTables == 11 && Mix12::kInputs == 13);
 static_assert(Mix12::kMaxLevel == Mix11::kMaxLevel);
 static_assert(Mix12::memory_bytes(10) == 168'262'820);
 static_assert(Mix12::memory_bytes(25) == 5'679'641'508);
+
+// Mix13, codec 9's model: Mix12 with run tables, each sized on its own,
+// and a final mixer with a weight set per run selection. At level 22 it
+// allocates 1,426.0 MiB; decoding enwik9 at that level peaked at 1,459.6
+// MiB, under lpaq9m's 1,542 MB (1,470.6 MiB), stage 11's target.
+static_assert(Mix13::kOrderOf == Mix12::kOrderOf);
+static_assert(Mix13::kTables == Mix12::kTables && Mix13::kInputs == Mix12::kInputs);
+static_assert(Mix13::kMaxLevel == 22);
+static_assert(Mix13::memory_bytes(10) == 168'909'988);
+static_assert(Mix13::memory_bytes(22) == 1'495'266'212);
+static_assert(Mix13::memory_bytes(Mix13::kMaxLevel) < 1'542'000'000);
+
+// Its tables: 1,232 MiB at level 22 but orders 1 and 2's, halved per level;
+// order 2 at 2^19 slots at most.
+static_assert(Mix13::sized_tables_bytes(22) == std::uint64_t{1232} << 20);
+static_assert(Mix13::sized_tables_bytes(19) == std::uint64_t{154} << 20);
+static_assert(Mix13::table_bytes(1, 22) == (std::uint64_t{1} << 19) * 16);
+static_assert(Mix13::table_bytes(0, 22) == (std::uint64_t{1} << 14) * 16);
+static_assert(Mix13::table_bytes(Mix13::kTables - 1, 10) >= model::RunTable::kMinBytes);
+static_assert(Mix13::match_buffer_bits(22) == 24);
+
+// Its level: two bytes of those tables per byte of the word stream. The
+// streams of e30, enwik8 and enwik9 get levels 17, 19 and 22, the levels
+// the design was measured at.
+static_assert(Mix13::level_for_size(0) == Mix13::kMinLevel);
+static_assert(Mix13::level_for_size(19'145'931) == 17);
+static_assert(Mix13::level_for_size(61'608'160) == 19);
+static_assert(Mix13::level_for_size(623'985'067) == 22);
+static_assert(Mix13::level_for_size(~std::uint64_t{0}) == Mix13::kMaxLevel);
 
 // table_slot_bits: orders 1 and 2 capped, the rest at the level.
 static_assert(Mix9::table_slot_bits(0, Mix9::kMaxLevel) == 14);
@@ -258,15 +288,21 @@ void test_hints_change_no_prediction() {
 }
 
 // Whether every table of `model` has selected the slot of its key in
-// `keys`: in the bucket locate() gives the key, with the key's check.
+// `keys`: in the bucket locate() gives the key, with the key's check. A
+// RunTable may select a scratch slot for a run, so of one, whether it
+// selected the key (run_table_test.cpp holds the slot to the key's line).
 template <typename Model>
 bool selects(const Model& model, const std::array<std::uint64_t, Model::kTables>& keys) {
     for (std::size_t i = 0; i < Model::kTables; ++i) {
-        const model::HistoryTable& table = model.table(i);
-        const model::HistoryTable::Location location = table.locate(keys.at(i));
-        if (table.selected_slot() / model::HistoryTable::kWays != location.bucket ||
-            table.selected_check() != location.check) {
-            return false;
+        const typename Model::Table& table = model.table(i);
+        if constexpr (Model::kRuns) {
+            if (table.selected_key() != keys.at(i)) return false;
+        } else {
+            const model::HistoryTable::Location location = table.locate(keys.at(i));
+            if (table.selected_slot() / model::HistoryTable::kWays != location.bucket ||
+                table.selected_check() != location.check) {
+                return false;
+            }
         }
     }
     return true;
@@ -542,15 +578,18 @@ void run_mix9_tests() {
     test_prefetched_keys_are_the_keys_used<Mix9>();
     test_prefetched_keys_are_the_keys_used<Mix11>();
     test_prefetched_keys_are_the_keys_used<Mix12>();
+    test_prefetched_keys_are_the_keys_used<Mix13>();
     test_decoded_candidates_are_the_keys_used<Mix9>();
     test_decoded_candidates_are_the_keys_used<Mix11>();
     test_decoded_candidates_are_the_keys_used<Mix12>();
+    test_decoded_candidates_are_the_keys_used<Mix13>();
     test_flag_waits_for_a_long_match();
     test_flag_hit_is_the_whole_byte();
     test_miss_forces_only_the_last_bit();
     test_flag_hints_change_no_byte<Mix10Flag>();
     test_flag_hints_change_no_byte<Mix11>();
     test_flag_hints_change_no_byte<Mix12>();
+    test_flag_hints_change_no_byte<Mix13>();
     test_word_length_counts_letters();
 }
 

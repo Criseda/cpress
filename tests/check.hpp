@@ -121,6 +121,7 @@ void run_state_table_tests();
 void run_probability_map_tests();
 void run_table_allocator_tests();
 void run_history_table_tests();
+void run_run_table_tests();
 void run_match_model_tests();
 void run_apm_tests();
 void run_mix9_tests();

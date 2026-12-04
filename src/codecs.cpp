@@ -2,16 +2,25 @@
 // functions that run each one on whole buffers or as a stream.
 #include "codec/bitwise.hpp"
 #include "codec/buffer_stream.hpp"
-#include "codec/messages.hpp"
 #include "cpress/cpress.hpp"
 #include "cpress/stream.hpp"
+#include "little_endian.hpp"
+#include "model/mix9.hpp"
+#include "text/word_transform.hpp"
+
+// CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, whose sources are
+// their own: order0.hpp, mix6.hpp, and src/itch/ with codec/messages.hpp
+// and codec/two_way.hpp. Every other codec needs only what codec 9 does. It
+// is for the decompressor sent to the Large Text Compression Benchmark,
+// which counts the size of its zipped source (docs/stages/stage-11.md);
+// every other build has every codec.
+#ifndef CPRESS_TEXT_ONLY
+#include "codec/messages.hpp"
 #include "itch/message_model.hpp"
 #include "itch/order_table.hpp"
-#include "little_endian.hpp"
 #include "model/mix6.hpp"
-#include "model/mix9.hpp"
 #include "model/order0.hpp"
-#include "text/word_transform.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -114,11 +123,12 @@ void levelled_decode(ByteView payload, std::uint64_t original_size, Bytes& outpu
     codec::decode_bitwise(predictor, payload.subspan(kLevelBytes), original_size, output);
 }
 
-// Codec 2: orders 1 to 6, mixed.
-constexpr std::string_view kMix6Name = "mix6";
-
 // Codec 3: bit histories, a match model, word contexts and two APMs.
 constexpr std::string_view kMix9Name = "mix9";
+
+#ifndef CPRESS_TEXT_ONLY
+// Codec 2: orders 1 to 6, mixed.
+constexpr std::string_view kMix6Name = "mix6";
 
 // Codec 4: ITCH 5.0 messages, field by field against an order table. It
 // streams: its benchmark is a file of 8.25 GB.
@@ -161,12 +171,14 @@ void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
     codec::VectorSink sink(output);
     itch_decode_stream(source, payload.size(), original_size, sink);
 }
+#endif
 
-// Codecs 5 to 8: the word transform, then a model on the stream it
+// Codecs 5 to 9: the word transform, then a model on the stream it
 // writes: Mix10, mix9's model with an order-7 table and a level up to 25,
 // for codec 5; Mix10Flag, the same with shortcuts, for codec 6; Mix11,
 // that with byte classes and without order 6, for codec 7; Mix12, that
-// with order 6 and a second layer of mixing, for codec 8. The payload is
+// with order 6 and a second layer of mixing, for codec 8; Mix13, that
+// with run tables and a level up to 22, for codec 9. The payload is
 // the model's level for the stream, the stream's size in 8 bytes,
 // little-endian, then the stream as the bitwise driver codes bytes. The
 // level and the size are untrusted, like everything else in it: the level
@@ -183,6 +195,7 @@ constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
 constexpr std::string_view kWordsLayerName = "words4";
+constexpr std::string_view kWordsRunName = "words5";
 constexpr std::size_t kStreamSizeBytes = 8;
 
 // Counts what it is given and keeps none of it.
@@ -266,12 +279,13 @@ constexpr std::uint8_t kDefaultCodecId = 3;
 
 // New codecs are added here. Ids are part of the file format: never reuse
 // or renumber one once an archive using it could exist.
-constexpr std::array<Codec, 9> kCodecs{{
+constexpr auto kCodecs = std::to_array<Codec>({
     {.id = 0,
      .name = "stored",
      .summary = "no compression (stage 0 placeholder)",
      .encode = &stored_encode,
      .decode = &stored_decode},
+#ifndef CPRESS_TEXT_ONLY
     // Codec 1: order-0 bitwise model. Frozen at v0.1: its output is permanent.
     {.id = 1,
      .name = "order0",
@@ -284,6 +298,7 @@ constexpr std::array<Codec, 9> kCodecs{{
      .summary = "orders 1-6, logistic mixing",
      .encode = &levelled_encode<model::Mix6, kMix6Name>,
      .decode = &levelled_decode<model::Mix6, kMix6Name>},
+#endif
     // Codec 3: orders 1 to 6, words and a match model, mixed and refined.
     // Frozen at v0.3: its output is permanent.
     {.id = 3,
@@ -291,6 +306,7 @@ constexpr std::array<Codec, 9> kCodecs{{
      .summary = "bit histories, match model, word contexts, APM",
      .encode = &levelled_encode<model::Mix9, kMix9Name>,
      .decode = &levelled_decode<model::Mix9, kMix9Name>},
+#ifndef CPRESS_TEXT_ONLY
     // Codec 4: ITCH 5.0 messages against an order table. Frozen at v0.5:
     // its output is permanent.
     {.id = 4,
@@ -300,6 +316,7 @@ constexpr std::array<Codec, 9> kCodecs{{
      .decode = &itch_decode,
      .encode_stream = &itch_encode_stream,
      .decode_stream = &itch_decode_stream},
+#endif
     // Codec 5: a dictionary of the input's words, then Mix10. Frozen at
     // v1.1: its output is permanent.
     {.id = 5,
@@ -336,7 +353,16 @@ constexpr std::array<Codec, 9> kCodecs{{
      .decode = &words_decode<model::Mix12, kWordsLayerName>,
      .encode_stream = &words_encode_stream<model::Mix12, kWordsLayerName>,
      .decode_stream = &words_decode_stream<model::Mix12, kWordsLayerName>},
-}};
+    // Codec 9: codec 8 with run tables, in a quarter of the memory.
+    // Experimental until stage 11 is tagged.
+    {.id = 9,
+     .name = kWordsRunName,
+     .summary = "words4, with run entries in its tables, in a quarter of the memory",
+     .encode = &words_encode<model::Mix13, kWordsRunName>,
+     .decode = &words_decode<model::Mix13, kWordsRunName>,
+     .encode_stream = &words_encode_stream<model::Mix13, kWordsRunName>,
+     .decode_stream = &words_decode_stream<model::Mix13, kWordsRunName>},
+});
 
 // The default is one of them.
 static_assert(std::ranges::any_of(kCodecs,
@@ -344,6 +370,7 @@ static_assert(std::ranges::any_of(kCodecs,
 
 }  // namespace
 
+#ifndef CPRESS_TEXT_ONLY
 namespace itch {
 
 std::uint64_t evictions_recorded() noexcept {
@@ -351,6 +378,7 @@ std::uint64_t evictions_recorded() noexcept {
 }
 
 }  // namespace itch
+#endif
 
 std::span<const Codec> codecs() noexcept {
     return kCodecs;

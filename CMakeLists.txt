@@ -121,6 +121,7 @@ add_executable(cpress-tests
     tests/probability_map_test.cpp
     tests/residual_test.cpp
     tests/roundtrip.cpp
+    tests/run_table_test.cpp
     tests/state_table_test.cpp
     tests/stream_test.cpp
     tests/table_allocator_test.cpp

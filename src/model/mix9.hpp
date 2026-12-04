@@ -34,6 +34,7 @@
 // classes, 20 MiB more (below). With shortcuts, FlagModel adds two tables
 // of one byte per entry, each with an eighth as many entries as a history
 // table has slots (flag_table_bits()).
+// With runs, the tables are sized otherwise (table_bytes()).
 // The tables, the match model and the APMs are on large pages where the
 // platform grants them (table_allocator.hpp).
 //
@@ -57,18 +58,19 @@
 // weights and the APMs' nearer points learn each bit, except what the
 // shortcuts below skip; see each component.
 //
-// Five models, one class. ContextMix is a template on the number of byte
+// Six models, one class. ContextMix is a template on the number of byte
 // contexts, the largest level, whether it takes shortcuts, whether it uses
-// byte classes, an order it skips, and whether it has a second layer, and
-// everything above is written in terms of them. Mix9 is ContextMix<6, 23>,
-// codec 3's model, frozen at v0.3. Mix10 is ContextMix<7, 25>, codec 5's:
-// an order-7 table as well, so ten predictions, and a largest level with
-// four times the memory, for the word streams of files of a gigabyte
-// (docs/stages/stage-7.md, sections 3 and 4), frozen at v1.1. Mix10Flag is
-// Mix10 with shortcuts, codec 6's, frozen at v1.2. Mix11 is Mix10Flag with
-// classes and without order 6, codec 7's: eleven predictions, frozen at
-// v1.3. Mix12 is Mix11 with order 6 again and a second layer, codec 8's:
-// twelve predictions.
+// byte classes, an order it skips, whether it has a second layer, and
+// whether its tables keep runs, and everything above is written in terms
+// of them. Mix9 is ContextMix<6, 23>, codec 3's model, frozen at v0.3.
+// Mix10 is ContextMix<7, 25>, codec 5's: an order-7 table as well, so ten
+// predictions, and a largest level with four times the memory, for the
+// word streams of files of a gigabyte (docs/stages/stage-7.md, sections 3
+// and 4), frozen at v1.1. Mix10Flag is Mix10 with shortcuts, codec 6's,
+// frozen at v1.2. Mix11 is Mix10Flag with classes and without order 6,
+// codec 7's: eleven predictions, frozen at v1.3. Mix12 is Mix11 with order
+// 6 again and a second layer, codec 8's: twelve predictions, frozen at
+// v1.4. Mix13 is Mix12 with runs, codec 9's, in a quarter of the memory.
 //
 // Shortcuts: work skipped where the model is already sure, measured in
 // docs/stages/stage-8.md.
@@ -111,6 +113,19 @@
 //                 partial byte, 66 MiB, averaged in with the other two.
 // These are the same size at every level.
 //
+// Runs: codec 9's additions, measured in docs/stages/stage-11.md. They put
+// codec 8's model in a quarter of its memory.
+//   run tables    every history table is a RunTable: a context that has
+//                 only gone one way is kept in a run entry of 30 bits
+//                 instead of a slot of 16 bytes, exactly (run_table.hpp).
+//   table sizes   each table its own size (table_bytes()), 1,232 MiB in all
+//                 at the largest level, 22, chosen on enwik8; the match
+//                 buffer a quarter of codec 8's.
+//   final mixer   its weight sets chosen, each bit, by the highest of
+//                 orders 3 to 7 whose run the nibble is still on, how
+//                 often that run was seen, and whether another order's run
+//                 is on its path too, as well as by the partial byte.
+//
 // Technique: this is the lpaq class of compressor, after Matt Mahoney's
 // lpaq1 (2007): bit-history states in checked nibble slots, read through
 // state maps, a match model and a word context, mixed and refined by
@@ -127,6 +142,7 @@
 #include "model/mixer.hpp"
 #include "model/predictor.hpp"
 #include "model/probability_map.hpp"
+#include "model/run_table.hpp"
 
 #include <algorithm>
 #include <array>
@@ -210,7 +226,7 @@ struct NoSecondLayer {};
 }  // namespace detail
 
 template <int Orders, int MaxLevel, bool Shortcuts = false, bool Classes = false,
-          int SkippedOrder = 0, bool Layered = false>
+          int SkippedOrder = 0, bool Layered = false, bool Runs = false>
 class ContextMix {
 public:
     // The byte contexts: 1 to kOrders bytes, but kSkippedOrder, if not 0.
@@ -256,6 +272,12 @@ public:
     static constexpr bool kLayered = Layered;
     static_assert(!kLayered || (kClasses && kShortcuts));
 
+    // Codec 9's run tables; see the top of this file. Its final mixer's
+    // selection reads them, so it needs the second layer.
+    static constexpr bool kRuns = Runs;
+    static_assert(!kRuns || kLayered);
+    using Table = std::conditional_t<kRuns, RunTable, HistoryTable>;
+
     // The history tables: the orders, then the word and bigram contexts,
     // then with classes the long and short class contexts. The mixer's
     // inputs are their predictions, the match model's, and with classes
@@ -264,22 +286,36 @@ public:
     static constexpr std::size_t kInputs = kTables + 1 + (kClasses ? 1 : 0);
 
     // The level is log2 of the slots in each history table but order 1's.
+    // With runs, each table but orders 1 and 2 halves from its size at
+    // kMaxLevel (kRunTableMiB) for each level below it, and orders 1 and 2
+    // have their 2^level slots in a RunTable.
     static constexpr int kMinLevel = 10;
     static constexpr int kMaxLevel = MaxLevel;
     static_assert(usable_slot_bits(3) > kMaxLevel, "only orders 1 and 2 are capped");
 
     // The smallest level with 2^level >= size, within the two limits: about
-    // one slot per input byte in each table.
+    // one slot per input byte in each table. With runs, the smallest whose
+    // tables but orders 1 and 2 hold two bytes per input byte or more: the
+    // word streams of e30, enwik8 and enwik9 get 17, 19 and 22.
     [[nodiscard]] static constexpr int level_for_size(std::uint64_t size) noexcept {
-        const int bits = std::bit_width(size == 0 ? 0 : size - 1);  // 2^bits >= size
-        return std::clamp(bits, kMinLevel, kMaxLevel);
+        if constexpr (kRuns) {
+            for (int level = kMinLevel; level < kMaxLevel; ++level) {
+                if (sized_tables_bytes(level) / 2 >= size) return level;
+            }
+            return kMaxLevel;
+        } else {
+            const int bits = std::bit_width(size == 0 ? 0 : size - 1);  // 2^bits >= size
+            return std::clamp(bits, kMinLevel, kMaxLevel);
+        }
     }
 
     // The match model's buffer holds as many bytes as one history table
     // (2^level slots of 16), and its hash table has half as many entries as
-    // a history table has slots.
+    // a history table has slots. With runs, the buffer is a quarter of
+    // that: four times as much saved 322 bytes on enwik9 (stage 11's
+    // brief), and a quarter cost 32,752 and freed 48 MiB.
     [[nodiscard]] static constexpr int match_buffer_bits(int level) noexcept {
-        return level + 4;
+        return kRuns ? level + 2 : level + 4;
     }
     [[nodiscard]] static constexpr int match_hash_bits(int level) noexcept {
         return level - 1;
@@ -295,7 +331,45 @@ public:
     // slot is ever shared or evicted (mix9_test.cpp checks every key).
     [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
         if (table >= kOrderTables) return level;
+        if (kRuns && kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
         return std::min(level, usable_slot_bits(kOrderOf[table]));
+    }
+
+    // With runs: order 2 has at most 2^19 slots. On enwik8 at level 19, 2^22
+    // saved 29 bytes and 2^18 cost 273 (stage 11's brief).
+    static constexpr int kRunOrder2SlotBits = 19;
+
+    // With runs: each table's MiB at kMaxLevel, but orders 1 and 2's: the
+    // orders 3 to 7, the word, the bigram, the long and the short classes.
+    // Eight times the best division found on enwik8 at level 19, 154 MiB
+    // (stage 11's brief, the design).
+    static constexpr std::array<std::uint64_t, 9> kRunTableMiB{64, 112, 216, 216, 216,
+                                                               64, 192, 128, 24};
+    static constexpr std::size_t kFirstSizedTable = 2;
+    static_assert(!kRuns || (kTables == kFirstSizedTable + kRunTableMiB.size() &&
+                             kOrderOf[kFirstSizedTable] == 3));
+
+    // With runs: the bytes of table `table` at `level`.
+    [[nodiscard]] static constexpr std::uint64_t table_bytes(std::size_t table, int level) noexcept
+        requires kRuns
+    {
+        assert(level >= kMinLevel && level <= kMaxLevel);
+        if (table < kFirstSizedTable) {
+            return (std::uint64_t{1} << table_slot_bits(table, level)) * RunTable::kSlotBytes;
+        }
+        constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+        return (kRunTableMiB[table - kFirstSizedTable] * kMiB) >> (kMaxLevel - level);
+    }
+
+    // With runs: the bytes of every table but orders 1 and 2 at `level`.
+    [[nodiscard]] static constexpr std::uint64_t sized_tables_bytes(int level) noexcept
+        requires kRuns
+    {
+        std::uint64_t bytes = 0;
+        for (std::size_t table = kFirstSizedTable; table < kTables; ++table) {
+            bytes += table_bytes(table, level);
+        }
+        return bytes;
     }
 
     // log2 of each flag table's entries at `level`: an eighth as many as a
@@ -310,7 +384,11 @@ public:
     [[nodiscard]] static constexpr std::uint64_t memory_bytes(int level) noexcept {
         std::uint64_t bytes = 0;
         for (std::size_t table = 0; table < kTables; ++table) {
-            bytes += HistoryTable::memory_bytes(table_slot_bits(table, level));
+            if constexpr (kRuns) {
+                bytes += RunTable::memory_bytes(table_bytes(table, level));
+            } else {
+                bytes += HistoryTable::memory_bytes(table_slot_bits(table, level));
+            }
             bytes += ProbabilityMap::memory_bytes(kStateCount);
         }
         bytes += MatchModel::memory_bytes(match_buffer_bits(level), match_hash_bits(level));
@@ -632,7 +710,7 @@ public:
     [[nodiscard]] const ByteContext& context() const noexcept {
         return context_;
     }
-    [[nodiscard]] const HistoryTable& table(std::size_t i) const noexcept {
+    [[nodiscard]] const Table& table(std::size_t i) const noexcept {
         return tables_[i];
     }
 
@@ -666,6 +744,15 @@ private:
     static constexpr std::size_t kWordSets =
         std::size_t{kWordLengthClasses} * classes::kClassCount * MatchModel::kMixerContexts;
     static constexpr std::size_t kLayerInputs = 3;
+    // With runs, the final mixer has a weight set per partial byte for each
+    // run selection (run_selection()): none; or the order of the highest run
+    // of orders 3 to 7 on its path, its count's class, and whether another
+    // run is on its path too.
+    static constexpr std::size_t kRunOrders = kOrderTables - kFirstSizedTable;
+    static constexpr std::size_t kRunCountClasses = 3;
+    static constexpr std::size_t kRunSelections =
+        kRuns ? 1 + (2 * kRunOrders * kRunCountClasses) : 1;
+    static constexpr std::size_t kFinalSets = kRunSelections * kByteDone;
 
     // The top kHashBits of the low 32 bits of `bytes` times an odd constant
     // (2^32 over the golden ratio): the hash of the last two or three bytes.
@@ -684,13 +771,13 @@ private:
     struct SecondLayer {
         Mixer<kInputs, true> by_order2{kHashes * kByteDone};
         Mixer<kInputs, true> by_word{kWordSets * kByteDone};
-        Mixer<kLayerInputs, true> final_mixer{kByteDone};
+        Mixer<kLayerInputs, true> final_mixer{kFinalSets};
         Apm by_order3{kHashes * kByteDone};
 
         [[nodiscard]] static constexpr std::uint64_t memory_bytes() noexcept {
             return Mixer<kInputs, true>::memory_bytes(kHashes * kByteDone) +
                    Mixer<kInputs, true>::memory_bytes(kWordSets * kByteDone) +
-                   Mixer<kLayerInputs, true>::memory_bytes(kByteDone) +
+                   Mixer<kLayerInputs, true>::memory_bytes(kFinalSets) +
                    Apm::memory_bytes(kHashes * kByteDone);
         }
     };
@@ -707,10 +794,14 @@ private:
     using Flag = BasicFlagModel<kClasses>;
 
     template <std::size_t... Index>
-    [[nodiscard]] static std::array<HistoryTable, kTables> make_tables(
+    [[nodiscard]] static std::array<Table, kTables> make_tables(
         int level, std::index_sequence<Index...> /*tables*/) {
         assert(level >= kMinLevel && level <= kMaxLevel);
-        return {HistoryTable(table_slot_bits(Index, level))...};
+        if constexpr (kRuns) {
+            return {RunTable(table_bytes(Index, level))...};
+        } else {
+            return {HistoryTable(table_slot_bits(Index, level))...};
+        }
     }
 
     template <std::size_t... Index>
@@ -759,7 +850,11 @@ private:
     {
         layer_.by_order2.select((order2_hash_ * kByteDone) + partial_);
         layer_.by_word.select((word_set_ * kByteDone) + partial_);
-        layer_.final_mixer.select(partial_);
+        if constexpr (kRuns) {
+            layer_.final_mixer.select((run_selection() * kByteDone) + partial_);
+        } else {
+            layer_.final_mixer.select(partial_);
+        }
         const std::uint32_t by_order2 = layer_.by_order2.mix(st);
         const std::uint32_t by_word = layer_.by_word.mix(st);
         return layer_.final_mixer.mix({stretch(first), stretch(by_order2), stretch(by_word)});
@@ -812,6 +907,49 @@ private:
     void select_slots() noexcept {
         const std::array<std::uint64_t, kTables> keys = table_keys(context_, marker_);
         for (std::size_t i = 0; i < kTables; ++i) tables_[i].select(keys[i]);
+        if constexpr (kRuns) select_runs();
+    }
+
+    // With runs: what each of orders 3 to 7 would make the selection for
+    // the nibble, 0 if it has no run (run_selection()).
+    void select_runs() noexcept
+        requires kRuns
+    {
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::uint32_t count = tables_[kFirstSizedTable + order].run_count();
+            run_selections_[order] =
+                count == 0 ? 0 : 1 + (order * kRunCountClasses) + run_count_class(count);
+        }
+    }
+
+    // With runs: the final mixer's weight sets for this bit. A run is on its
+    // path while the bits of the nibble so far are its, that is, while its
+    // state at the node is not 0. The selection is 0 if no run of orders 3
+    // to 7 is; otherwise it names the highest that is and the class of its
+    // count, and whether another is on its path too. Worth about 0.1% on enwik9,
+    // chosen on enwik8 (stage 11's brief).
+    [[nodiscard]] std::size_t run_selection() const noexcept
+        requires kRuns
+    {
+        // Without branches: whether a run is on its path changes from bit
+        // to bit, and is hard to predict.
+        std::size_t selection = 0;
+        std::size_t on_path = 0;
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::size_t run = run_selections_[order];
+            const std::size_t on =
+                static_cast<std::size_t>(run != 0) &
+                static_cast<std::size_t>(tables_[kFirstSizedTable + order].state(node_) != 0);
+            on_path += on;
+            selection = on != 0 ? run : selection;
+        }
+        return on_path > 1 ? selection + (kRunOrders * kRunCountClasses) : selection;
+    }
+
+    // A run's count, seen once, two or three times, or four or more.
+    [[nodiscard]] static constexpr std::size_t run_count_class(std::uint32_t count) noexcept {
+        if (count == 1) return 0;
+        return count < 4 ? 1 : 2;
     }
 
     // A whole byte has been coded: it joins the context and the match model,
@@ -836,7 +974,7 @@ private:
         }
     }
 
-    std::array<HistoryTable, kTables> tables_;  // the orders, word, bigram, class tables
+    std::array<Table, kTables> tables_;         // the orders, word, bigram, class tables
     std::array<ProbabilityMap, kTables> maps_;  // the state map of each table
     MatchModel match_;
     Mixer<kInputs, kClasses> mixer_;
@@ -848,6 +986,8 @@ private:
     std::size_t order2_hash_ = 0;  // with a second layer: this byte's other two weight sets
     std::size_t word_set_ = 0;     // and its third APM's context, over kByteDone
     std::size_t order3_hash_ = 0;
+    // With runs: select_runs()'s, for this nibble.
+    std::array<std::size_t, kRuns ? kRunOrders : 0> run_selections_{};
     std::uint32_t marker_ = kFirstNibble;  // which nibble is being coded; see context_key()
     std::uint32_t node_ = 1;               // position in that nibble's tree, 1 to 15
     std::uint32_t partial_ = 1;            // the byte's bits so far, after a leading 1
@@ -864,21 +1004,23 @@ private:
 };
 
 // Codec 3's model, frozen at v0.3; codec 5's, frozen at v1.1; codec 6's,
-// frozen at v1.2; and codec 7's.
+// frozen at v1.2; codec 7's, frozen at v1.3; codec 8's, frozen at v1.4;
+// and codec 9's.
 using Mix9 = ContextMix<6, 23>;
 using Mix10 = ContextMix<7, 25>;
 using Mix10Flag = ContextMix<7, 25, true>;
 using Mix11 = ContextMix<7, 25, true, true, 6>;
 using Mix12 = ContextMix<7, 25, true, true, 0, true>;
+using Mix13 = ContextMix<7, 22, true, true, 0, true, true>;
 
 static_assert(Predictor<Mix9> && Predictor<Mix10> && Predictor<Mix10Flag> && Predictor<Mix11> &&
-              Predictor<Mix12>);
+              Predictor<Mix12> && Predictor<Mix13>);
 // Without this, a hint whose signature drifted would leave the models short
 // of the concept, the coding loops would quietly stop calling it, and every
 // test of the output would still pass. The same holds for the flag.
 static_assert(Prefetching<Mix9> && Prefetching<Mix10> && Prefetching<Mix10Flag> &&
-              Prefetching<Mix11> && Prefetching<Mix12>);
+              Prefetching<Mix11> && Prefetching<Mix12> && Prefetching<Mix13>);
 static_assert(!Flagging<Mix9> && !Flagging<Mix10> && Flagging<Mix10Flag> && Flagging<Mix11> &&
-              Flagging<Mix12>);
+              Flagging<Mix12> && Flagging<Mix13>);
 
 }  // namespace cpress::model
