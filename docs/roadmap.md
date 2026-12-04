@@ -295,7 +295,7 @@ it peaks at 5,840 MB, and drt|lpaq9m, 0.60% larger, at 1,542.
   decompressing at 867, peaking at 1,460.2 MiB (1,531 MB).
 - The archive read a block at a time when decoding (no archive changes).
   Done in #34.
-- Tag `v1.5`.
+- Tag `v1.5`. Done; codec 9 is frozen there.
 
 ## After 1.0
 

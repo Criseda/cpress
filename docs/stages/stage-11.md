@@ -451,7 +451,7 @@ tests/run_table_test.cpp     RunTable's tests
       and limits.
 - [x] CI green, clang-format and clang-tidy clean, no compiler warnings.
 - [x] The write-up, README, roadmap and `cpress.hpp` updated.
-- [ ] Tag `v1.5`, then a pull request freezing codec 9.
+- [x] Tag `v1.5`, then a pull request freezing codec 9.
 - [x] The archive streamed (11e): every archive unchanged; peak memory
       decompressing `enwik9` with codec 8. Done in #34: 5,429.3 MiB of
       private bytes, from 5,565.0 (the ITCH day file 373.4, from

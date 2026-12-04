@@ -68,7 +68,7 @@
 //               context that has gone one way only in a few bits, and a
 //               level of 10 to 22 (docs/stages/stage-11.md). The decoder
 //               allocates from 161.1 MiB at level 10 to 1,426.0 MiB at 22.
-//               Experimental until v1.5.
+//               Frozen at v1.5.
 #pragma once
 
 #include <array>
