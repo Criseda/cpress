@@ -115,7 +115,7 @@ once shipped its output never changes.
 | `words2` | `words` with shortcuts: a byte the match model is sure of is coded as one decision, and the APMs and the mixer skip bits the model is already sure of | 8 |
 | `words3` | `words2` with byte classes: two contexts of the classes of recent bytes, mixer weights chosen per bit by them, and no order-6 table | 9 |
 | `words4` | `words3` with order 6 again and a second layer: two more mixers with weights chosen other ways, a mixer of the three, and a third APM. The smallest for text | 10 |
-| `words5` | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs; experimental until `v1.5` | 11 |
+| `words5` | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs | 11 |
 
 Every codec but `mix9` is asked for by name: `--codec words2`.
 
@@ -242,7 +242,7 @@ match the header.
 | 6 | `words2` | As `words`, with a flag before some bytes (frozen at `v1.2`) |
 | 7 | `words3` | As `words2`, with a larger model (frozen at `v1.3`) |
 | 8 | `words4` | As `words3`, with a larger model (frozen at `v1.4`) |
-| 9 | `words5` | As `words4`, with run tables and a level of 10 to 22 (experimental until `v1.5`) |
+| 9 | `words5` | As `words4`, with run tables and a level of 10 to 22 (frozen at `v1.5`) |
 
 <details>
 <summary><b>Each codec's payload in detail</b></summary>
@@ -350,7 +350,7 @@ The full conventions are in [docs/style.md](docs/style.md).
 | 8 | Shortcuts: a predicted-byte flag, and work skipped where the model is sure | done: `words2`, `enwik9` 151,497,460 bytes and 112,714 for the decompressor, compressing 18% and decompressing 14% faster than `words` (target smaller than `words` and faster both ways) |
 | 9 | Past mcm 0.83: codec 7 | done, `v1.3`: `words3`, `enwik9` 144,613,104 bytes and 121,219 for the decompressor, 144,734,323 in all, compressing at 344.7 ns a byte and decompressing at 409.0 (target under 144,934,149 in all, compressing under 394 and decompressing under 898) |
 | 10 | Up the frontier: codec 8 | done, `v1.4`: `words4`, `enwik9` 143,070,644 bytes and 122,807 for the decompressor, 143,193,451 in all, compressing at 544.9 ns a byte and decompressing at 620.8 (target under 144,054,338 in all, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
-| 11 | Onto the memory frontier: codec 9 | done, awaiting `v1.5`: `words5`, `enwik9` 143,931,048 bytes and 101,172 for the decompressor, 144,032,220 in all, compressing at 813 ns a byte and decompressing at 867, peaking at 1,460.2 MiB (target under 144,054,338 in all and 1,542 MB, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
+| 11 | Onto the memory frontier: codec 9 | done, `v1.5`: `words5`, `enwik9` 143,931,048 bytes and 101,172 for the decompressor, 144,032,220 in all, compressing at 813 ns a byte and decompressing at 867, peaking at 1,460.2 MiB (target under 144,054,338 in all and 1,542 MB, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
 
 ## Layout
 
