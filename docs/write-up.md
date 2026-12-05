@@ -934,8 +934,9 @@ The classical design is finished. What the stages measured and left:
   faster without changing a byte (#15). After `v1.5` codec 9 became 8 to
   9% faster with the same archives (appendix, stage 11); most of what is
   left is its run tables (#39) and its mixers. Vectorised by the
-  compilers, the mixers ran fewer instructions but took longer (#38,
-  appendix, stage 11). The decoder still waits for
+  compilers, the mixers ran fewer instructions but took longer: the copies
+  the vectorising needed made loads wait on stores (#38, appendix, stage
+  11). The decoder still waits for
   memory. Given the true bytes to fetch ahead with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
   nibble's buckets alone were about half of that: issue #19 is a table
@@ -1728,6 +1729,33 @@ counts did not hold:
   `-march=native` alone, on the 30 MB slice: `words5` 3% faster, and
   `itch` 4 to 5% on the first 100 MB of its slice, but `words2` and
   `words3` decompressed 4 to 5% slower and `words4` ran 2% slower.
+
+The processor's counters show why, for MSVC. These were sampled with
+VTune 2026.0 while `words5` compressed and decompressed the 4 MB slice,
+in builds with symbols. The rewrite with `/arch:AVX2` ran 5.3% fewer
+instructions than `bc54237` (114.3 G against 120.7 G) but took 5.5% more
+cycles (45.2 G against 42.8 G). The difference was loads that could not
+take their data from a store still on its way to memory, so waited for
+it (`LD_BLOCKS.STORE_FORWARD`): 510 M against 325 M. In the mixer's own
+lines they rose from 58 M to 220 M, and its cycles from 8.6 G to 11.1 G
+on fewer instructions. A load is blocked this way when it needs more
+than the one store it would take its data from. The local copies cause
+it. The blocks fall on two lines:
+- the loop, which reads the copies just made;
+- the copy of the weights back, which reads what the loop has just
+  written.
+
+The copy back alone took 1.3 G cycles for 0.01 G instructions. At
+roughly a dozen cycles a block, the 185 M more blocks cost about what
+the build lost. The code was not waiting on memory: cycles stalled on a
+miss in the first-level cache were under a tenth, those on a miss in the
+last level 3%, and it retired 2.8 instructions a cycle. So the time
+followed the instructions, and the vectorising saved few: `/arch:AVX2`
+on the code as it stood ran 1% fewer than the baseline build. Under
+WSL 2 the counters are not available, so GCC's larger loss with the same
+copies was not traced. The clamp kept below cut the instructions by
+about 4% with the same mispredicted branches and the same blocks: it is
+fewer instructions and nothing else.
 
 So the build stays at each processor family's baseline. What was kept
 is smaller. The update loops' clamp became a function that returns the
