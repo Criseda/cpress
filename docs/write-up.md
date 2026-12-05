@@ -435,6 +435,39 @@ as good as the match. Over the whole of `enwik8`, on the stage's own
 benchmark, compression is 32% faster and decompression 18% faster on
 Linux, and 40% and 23% on Windows.
 
+**Fewer instructions, more time.** A processor can also do several sums
+with one instruction: a **vector instruction** multiplies or adds eight
+pairs of numbers at once. The mixer looks made for it. Every bit, it
+multiplies 13 predictions by 13 weights and adds them up, then nudges
+each of the 13 weights. Compilers turn loops like these into vector
+instructions by themselves when they may use a newer processor's
+instructions. So after `v1.5` the plan was to let them, and to change
+nothing else (issue #38).
+
+It ran fewer instructions and took longer. MSVC vectorised the weights'
+update only once it worked on a copy: copy the 13 weights out, update
+the copy, copy it back. Codec 9 then ran 5% fewer instructions and took
+5% longer. GCC with the same copies took about a fifth longer.
+
+The reason is a detail of how a processor writes. A number written to
+memory takes a while to reach the cache. If the program reads it back
+before then, the processor hands the read the number straight from the
+pending write: **store forwarding**. That works when the read takes its
+data from one write. It fails when one wide read needs several narrow
+writes, such as eight weights read at once just after being written one
+by one. The read then waits until the writes reach the cache, about a
+dozen cycles. The copies did this twice each update:
+- the vector loop read in one piece weights just written one by one;
+- the copy back read in wide pieces what the loop had just written.
+
+Those waits cost more than the vector instructions saved. The saving was
+small anyway: 13 inputs make one vector of eight and five numbers done
+one at a time. So cpress is still built for any processor of its kind.
+One piece of the rewrite was kept. The clamp that holds each weight
+within ±8 now returns its result rather than a reference to it, and
+MSVC compiles that to fewer instructions: codec 9 runs about 3% faster.
+The counts are in the appendix (stage 11).
+
 ## 5. Understanding the data
 
 A day of the NASDAQ TotalView-ITCH 5.0 feed [[6]](#references) is every
@@ -934,9 +967,8 @@ The classical design is finished. What the stages measured and left:
   faster without changing a byte (#15). After `v1.5` codec 9 became 8 to
   9% faster with the same archives (appendix, stage 11); most of what is
   left is its run tables (#39) and its mixers. Vectorised by the
-  compilers, the mixers ran fewer instructions but took longer: the copies
-  the vectorising needed made loads wait on stores (#38, appendix, stage
-  11). The decoder still waits for
+  compilers, the mixers ran fewer instructions but took longer (#38,
+  section 4). The decoder still waits for
   memory. Given the true bytes to fetch ahead with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
   nibble's buckets alone were about half of that: issue #19 is a table
@@ -970,7 +1002,9 @@ The classical design is finished. What the stages measured and left:
 | Prefetch | Asking for memory before it is needed, so the wait overlaps other work | [4](#4-waiting-for-memory) |
 | Run | A context that has only gone one way, kept as which way and how often instead of in slots | [7](#7-where-cpress-sits) |
 | State map | Learns the probability of a 1 after each bit-history state | [3](#3-remembering-more-than-a-count) |
+| Store forwarding | A read handed a number straight from a write that has not reached the cache yet; it fails, and waits, when one read needs several writes | [4](#4-waiting-for-memory) |
 | Stretch, squash | ln(*p* / (1 − *p*)), probability to evidence, and its inverse | [2](#2-many-guesses-one-answer) |
+| Vector instruction | One instruction that works on several numbers at once, such as eight multiplications | [4](#4-waiting-for-memory) |
 | Word transform | Replacing frequent words by short codes before the model sees the text | [6](#6-understanding-words) |
 
 ## Appendix: the measurements
@@ -1714,53 +1748,49 @@ and 930.6. The other codecs share some of this code, and moved
 by about 1% at most.
 
 **Vector instructions for the mixers, measured and not kept (#38).**
-The plan was to let the compilers vectorise the mixers by building for
-the processor at hand, with no intrinsics. GCC 13.3 at `-march=native`
-vectorises `mix` and `update` as they stand, and codec 9 then ran 10.6%
-fewer instructions (callgrind, the 4 MB slice). MSVC at `/arch:AVX2`
-vectorised the update loops only once they worked on local copies of the
-weights and the inputs. Timed, every archive the same, the instruction
-counts did not hold:
-- MSVC, `/arch:AVX2`, the loops rewritten so that it vectorises them:
-  `words5` compressed 5.6% slower, on the 30 MB slice and on `enwik9`,
-  and `words4` 9%. `/arch:AVX2` with the code as it stood: within 1%.
-- GCC under WSL 2, the same rewrite at `-march=native`: `words4` and
-  `words5` 18 to 22% slower on the 4 MB slice than without the rewrite.
-  `-march=native` alone, on the 30 MB slice: `words5` 3% faster, and
-  `itch` 4 to 5% on the first 100 MB of its slice, but `words2` and
-  `words3` decompressed 4 to 5% slower and `words4` ran 2% slower.
+Section 4 tells the story; these are its numbers. The plan was to build
+for the processor at hand (`-march=native`, `/arch:AVX2`) and let the
+compilers vectorise the mixers, with no intrinsics. GCC 13.3 vectorises
+`mix` and `update` as they stand, and codec 9 ran 10.6% fewer
+instructions (callgrind, the 4 MB slice). MSVC vectorised the update
+loops only once they worked on local copies of the weights and the
+inputs. Timed, every archive the same:
 
-The processor's counters show why, for MSVC. These were sampled with
-VTune 2026.0 while `words5` compressed and decompressed the 4 MB slice,
-in builds with symbols. The rewrite with `/arch:AVX2` ran 5.3% fewer
-instructions than `bc54237` (114.3 G against 120.7 G) but took 5.5% more
-cycles (45.2 G against 42.8 G). The difference was loads that could not
-take their data from a store still on its way to memory, so waited for
-it (`LD_BLOCKS.STORE_FORWARD`): 510 M against 325 M. In the mixer's own
-lines they rose from 58 M to 220 M, and its cycles from 8.6 G to 11.1 G
-on fewer instructions. A load is blocked this way when it needs more
-than the one store it would take its data from. The local copies cause
-it. The blocks fall on two lines:
-- the loop, which reads the copies just made;
-- the copy of the weights back, which reads what the loop has just
-  written.
+| Build | Against | Result |
+|---|---|---|
+| MSVC, `/arch:AVX2`, update loops on copies | MSVC at `bc54237` | `words5` compresses 5.6% slower (30 MB slice and `enwik9`); `words4` 9% slower |
+| MSVC, `/arch:AVX2` alone | MSVC at `bc54237` | within 1% |
+| GCC, `-march=native`, update loops on copies | GCC, `-march=native` | `words4` and `words5` 18 to 22% slower (4 MB slice) |
+| GCC, `-march=native` alone | GCC at `bc54237` | `words5` 3% faster; `itch` 4 to 5% faster (first 100 MB of its slice); `words2` and `words3` decompress 4 to 5% slower; `words4` 2% slower |
 
-The copy back alone took 1.3 G cycles for 0.01 G instructions. At
-roughly a dozen cycles a block, the 185 M more blocks cost about what
-the build lost. The code was not waiting on memory: cycles stalled on a
-miss in the first-level cache were under a tenth, those on a miss in the
-last level 3%, and it retired 2.8 instructions a cycle. So the time
-followed the instructions, and the vectorising saved few: `/arch:AVX2`
-on the code as it stood ran 1% fewer than the baseline build. Under
-WSL 2 the counters are not available, so GCC's larger loss with the same
-copies was not traced. The clamp kept below cut the instructions by
-about 4% with the same mispredicted branches and the same blocks: it is
-fewer instructions and nothing else.
+GCC was timed under WSL 2, and the 30 MB slice unless noted otherwise.
+The processor's counters show why, for MSVC. They were sampled with VTune
+2026.0 in builds with symbols, while `words5` compressed and decompressed
+the 4 MB slice:
 
-So the build stays at each processor family's baseline. What was kept
-is smaller. The update loops' clamp became a function that returns the
-weight by value, where `std::clamp` returns a reference: MSVC compiles
-those loops to faster code then, and GCC's code is neither faster nor
+| Counted | `bc54237` | `/arch:AVX2`, copies |
+|---|---|---|
+| Instructions | 120.7 G | 114.3 G |
+| Cycles | 42.8 G | 45.2 G |
+| Loads blocked, store forwarding failed | 325 M | 510 M |
+| ...of them in the mixer | 58 M | 220 M |
+| The mixer's cycles | 8.6 G | 11.1 G |
+
+The mixer's blocked loads fall on the loop over the fresh copies and on
+the copy back. The copy back took 1.3 G cycles for 0.01 G instructions.
+At about a dozen cycles each, the 185 M more blocked loads come to the
+2.4 G more cycles. The code was not waiting for memory. A miss in the
+first-level cache stalled it for under a tenth of the cycles, and a
+miss in the last level for 3%. It ran 2.8 instructions a cycle, so time
+followed instructions, and vectorising alone saved few of them:
+`/arch:AVX2` on the code as it stood ran 1% fewer. WSL 2 has no
+counters, so GCC's loss was not traced. GCC's code makes the same
+copies.
+
+What was kept is smaller. The update loops' clamp became a function that
+returns the weight by value, where `std::clamp` returns a reference.
+MSVC then runs about 4% fewer instructions, with the same mispredicted
+branches and the same blocked loads. GCC's code is neither faster nor
 slower. On 5 December, `bc54237` interleaved with it on the same terms
 as above, every archive identical:
 
