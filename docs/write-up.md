@@ -933,9 +933,9 @@ The classical design is finished. What the stages measured and left:
   fetching the second APM's next curve early makes compressing 3 to 6%
   faster without changing a byte (#15). After `v1.5` codec 9 became 8 to
   9% faster with the same archives (appendix, stage 11); most of what is
-  left is its run tables (#39) and its mixers, which vector instructions
-  could speed up, at the price of a second code path or of a newer
-  processor to run on (#38). The decoder still waits for
+  left is its run tables (#39) and its mixers. Vectorised by the
+  compilers, the mixers ran fewer instructions but took longer (#38,
+  appendix, stage 11). The decoder still waits for
   memory. Given the true bytes to fetch ahead with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
   nibble's buckets alone were about half of that: issue #19 is a table
@@ -1711,6 +1711,45 @@ the ITCH slice and one on `enwik9`, every archive identical.
 in the same 1,459.7 MiB at most; `enwik8`, the fastest of three, 863.1
 and 930.6. The other codecs share some of this code, and moved
 by about 1% at most.
+
+**Vector instructions for the mixers, measured and not kept (#38).**
+The plan was to let the compilers vectorise the mixers by building for
+the processor at hand, with no intrinsics. GCC 13.3 at `-march=native`
+vectorises `mix` and `update` as they stand, and codec 9 then ran 10.6%
+fewer instructions (callgrind, the 4 MB slice). MSVC at `/arch:AVX2`
+vectorised the update loops only once they worked on local copies of the
+weights and the inputs. Timed, every archive the same, the instruction
+counts did not hold:
+- MSVC, `/arch:AVX2`, the loops rewritten so that it vectorises them:
+  `words5` compressed 5.6% slower, on the 30 MB slice and on `enwik9`,
+  and `words4` 9%. `/arch:AVX2` with the code as it stood: within 1%.
+- GCC under WSL 2, the same rewrite at `-march=native`: `words4` and
+  `words5` 18 to 22% slower on the 4 MB slice than without the rewrite.
+  `-march=native` alone, on the 30 MB slice: `words5` 3% faster, and
+  `itch` 4 to 5% on the first 100 MB of its slice, but `words2` and
+  `words3` decompressed 4 to 5% slower and `words4` ran 2% slower.
+
+So the build stays at each processor family's baseline. What was kept
+is smaller. The update loops' clamp became a function that returns the
+weight by value, where `std::clamp` returns a reference: MSVC compiles
+those loops to faster code then, and GCC's code is neither faster nor
+slower. On 5 December, `bc54237` interleaved with it on the same terms
+as above, every archive identical:
+
+| Codec | File | `bc54237`, ns/B | Clamp by value, ns/B |
+|---|---|---|---|
+| `mix6` | 30 MB slice | 338.9 / 362.8 | 331.5 / 348.9 |
+| `mix9` | 30 MB slice | 415.9 / 524.7 | 417.8 / 518.3 |
+| `words` | 30 MB slice | 353.3 / 435.9 | 354.6 / 433.5 |
+| `words2` | 30 MB slice | 336.8 / 414.0 | 329.9 / 409.4 |
+| `words3` | 30 MB slice | 382.7 / 458.0 | 380.0 / 451.9 |
+| `words4` | 30 MB slice | 625.8 / 722.5 | 616.1 / 712.7 |
+| `words5` | 30 MB slice | 907.3 / 969.2 | 877.6 / 943.2 |
+| `itch` | ITCH slice | 132.6 / 149.8 | 130.6 / 149.7 |
+| `words5` | `enwik9` | 722.2 / 788.5 | 705.7 / 765.9 |
+
+`words5` compresses `enwik9` 2.3% faster and decompresses it 2.9%
+faster, in the same 1,459.7 MiB.
 
 ## References
 

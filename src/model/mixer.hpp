@@ -174,7 +174,7 @@ public:
                 // < 2^23, so the rounded step is at most 2^10, and a weight
                 // is at most kWeightLimit = 2^19 before the step is added.
                 const std::int32_t step = ((st_[i] * error) + kLearningRounding) >> kLearningShift;
-                row.weights[i] = std::clamp(row.weights[i] + step, -kWeightLimit, kWeightLimit);
+                row.weights[i] = clamp_weight(row.weights[i] + step);
             }
         }
     }
@@ -222,8 +222,18 @@ private:
         for (std::size_t i = 0; i < Inputs; ++i) {
             const std::int32_t step =
                 ((st_[i] * scaled_error) + kDecayingRounding) >> kDecayingShift;
-            row.weights[i] = std::clamp(row.weights[i] + step, -kWeightLimit, kWeightLimit);
+            row.weights[i] = clamp_weight(row.weights[i] + step);
         }
+    }
+
+    // std::clamp(weight, -kWeightLimit, kWeightLimit), for speed: std::clamp
+    // returns a reference, and MSVC 19.51 then compiles the update loops to
+    // slower code. Codec 9 ran about 3% faster both ways with this; GCC's
+    // code ran no faster or slower.
+    [[nodiscard]] static constexpr std::int32_t clamp_weight(std::int32_t weight) noexcept {
+        if (weight < -kWeightLimit) return -kWeightLimit;
+        if (weight > kWeightLimit) return kWeightLimit;
+        return weight;
     }
 
     static constexpr int kDecayingShift = kLearningShift + kRateBits;
