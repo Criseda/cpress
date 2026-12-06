@@ -8,8 +8,8 @@
 
 #include "codec/bitwise.hpp"
 #include "model/context_table.hpp"
+#include "model/frozen/context_mix.hpp"
 #include "model/history_table.hpp"
-#include "model/mix9.hpp"
 #include "model/predictor.hpp"
 
 #include <algorithm>

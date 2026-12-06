@@ -5,8 +5,8 @@
 // each block is freed the way it was allocated.
 #include "check.hpp"
 
+#include "model/frozen/context_mix.hpp"
 #include "model/history_table.hpp"
-#include "model/mix9.hpp"
 #include "model/table_allocator.hpp"
 
 #include <algorithm>

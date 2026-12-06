@@ -5,7 +5,7 @@
 #include "cpress/cpress.hpp"
 #include "cpress/stream.hpp"
 #include "little_endian.hpp"
-#include "model/mix9.hpp"
+#include "model/frozen/context_mix.hpp"
 #include "text/word_transform.hpp"
 
 // CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, for the decompressor

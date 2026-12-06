@@ -4,8 +4,8 @@
 #include "check.hpp"
 
 #include "model/context_table.hpp"
+#include "model/frozen/context_mix.hpp"
 #include "model/history_table.hpp"
-#include "model/mix9.hpp"
 #include "model/state_table.hpp"
 #include "model/table_allocator.hpp"
 

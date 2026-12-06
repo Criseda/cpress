@@ -3,8 +3,8 @@
 // nothing older than the buffer is used.
 #include "check.hpp"
 
+#include "model/frozen/context_mix.hpp"
 #include "model/match_model.hpp"
-#include "model/mix9.hpp"
 
 #include <algorithm>
 #include <cstddef>

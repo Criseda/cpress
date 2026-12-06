@@ -114,7 +114,7 @@ add_executable(cpress-tests
     tests/message_file_test.cpp
     tests/message_model_test.cpp
     tests/mix6_test.cpp
-    tests/mix9_test.cpp
+    tests/context_mix_test.cpp
     tests/mixer_test.cpp
     tests/order0_test.cpp
     tests/order_table_test.cpp
