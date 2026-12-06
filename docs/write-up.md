@@ -1928,6 +1928,29 @@ before modelling, so that calls to one function look alike, and cpress
 does not. Neither is planned: cpress's two targets are text and market
 data.
 
+### After `v1.5`: `words5` the default
+
+Until `v1.5` the codec used when none is named was `mix9`, codec 3, the
+design of stage 3. It is now `words5`, codec 9: 13% smaller on `enwik9`
+and 3.8% on the Silesia corpus, in at most 1,460 MiB, at about twice
+`mix9`'s time. Only on small files does `mix9` stay ahead, while
+`words5`'s tables are still learning. The first bytes of `enwik8`, `cpress
+c --codec`, on Windows:
+
+| First bytes of `enwik8` | `mix9` | `words5` | Change |
+|---|---|---|---|
+| 0 | 25 | 97 | +72 bytes |
+| 1,000 | 338 | 399 | +18% |
+| 100,000 | 27,005 | 28,470 | +5.4% |
+| 300,000 | 73,752 | 75,845 | +2.8% |
+| 1,000,000 | 229,082 | 226,444 | −1.2% |
+| 3,000,000 | 664,109 | 650,970 | −2.0% |
+
+What is lost below 1 MB is a few kilobytes at most, against megabytes
+gained on large files, so the default is one codec and not a rule by
+size. An archive names its codec, so every archive made before decodes
+as it did.
+
 ## References
 
 1. Matt Mahoney, *Data Compression Explained*, Dell, 2010–2012; last
