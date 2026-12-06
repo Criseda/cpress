@@ -1,61 +1,28 @@
-// FieldCoder: codes the symbols a message is made of. It predicts each bit
-// of a symbol six times, mixes the six predictions and refines the mix, with
-// the parts stages 2 and 3 built for text; what is new is where the
-// contexts come from.
+// FieldCoder: codes the symbols a message is made of, with the text
+// model's parts (lpaq1's, after Matt Mahoney) and contexts the message
+// model chooses.
 //
-// A symbol is a nibble or a byte. It has an id, which says what it is (the
-// top byte of a timestamp gap; the side of a new order), and four contexts,
-// 64-bit numbers the message model chooses: the stock, the last message's
-// type, whatever predicts this symbol. A symbol inside a field also has a
-// prefix: what came before it in the field.
+// A symbol is a nibble or a byte, with an id (what it is: the top byte of a
+// timestamp gap, the side of an order), four 64-bit contexts, and a prefix
+// (what came before it in the field).
 //
-//   inputs      kInputs = 6: a HistoryTable and its state map each, as Mix9's
-//   keys        key[0]     = mix(id, 0)                          the symbol alone
-//               key[1]     = mix(id, 1, prefix)                  and what came before it
-//               key[2 + j] = mix(id, 2 + j, context[j], prefix)  for each context
-//   table key   (key << kMarkerBits) | marker, where the marker is 0 for a
-//               nibble or a byte's first nibble, and kNibbleDone + the first
-//               nibble for a byte's second
-//   mixer       weight set 2 * id, or 2 * id + 1 for a byte's second nibble
-//   APM         one; context id * 256 + the symbol's bits so far after a
-//               leading 1
-//   p12         (mixed + refined + 1) / 2: both are in [kProbMin, kProbMax],
-//               so their rounded mean is
+//   inputs  kInputs = 6: a HistoryTable and state map each
+//   keys    mix(id, 0); mix(id, 1, prefix); mix(id, 2 + j, context[j], prefix)
+//   mixer   weight set 2 * id, + 1 for a byte's second nibble
+//   APM     context id * 256 + the symbol's bits so far
+//   p12     (mixed + refined + 1) / 2
 //
-// Numbers. A field is coded as a number: the count of bytes it needs, then
-// those bytes, most significant first. Zero is one nibble, and so is "what
-// the model expected", since the number coded is a residual (residual.hpp).
-// Each byte's id says which byte of the number it is, counted from the least
-// significant, so the model knows a byte's weight from its id and everything
-// above it from the prefix.
+// A number is coded as its byte count, then its bytes, most significant
+// first. A byte's id says which byte it is, and the prefix holds the bytes
+// above it.
 //
-// Memory: six history tables of 2^slot_bits slots of 16 bytes, six state
-// maps, two weight sets and 256 APM curves per symbol; see memory_bytes().
-// The history tables and the APM are on large pages where the platform
-// grants them.
+// Prefetching: the tables are far larger than the cache, so buckets and APM
+// curves are fetched as soon as they are known (a nibble's six buckets
+// together, a byte's second nibble's early, the encoder's next bytes ahead).
+// Hints change nothing coded.
 //
-// Prefetching. At a day file's level each history table is 16 MiB and the
-// APM 6.9 MiB, so a bucket or a curve is rarely in the nearer caches,
-// and the coder asks for what it will read as soon as it is known:
-//   - a nibble's six buckets together, before any is searched;
-//   - a byte's second nibble's buckets: the encoder knows that nibble from
-//     the start, the decoder has two candidates after three bits;
-//   - the encoder knows a whole number, so it fetches the next byte's
-//     buckets while it codes this one, and the first byte's while it codes
-//     the length;
-//   - before each bit, the two APM curves the next bit can use.
-// A prefetch is a hint and changes nothing coded (model/prefetch.hpp). The
-// measurements are on issue #22.
-//
-// Update rule: every map, table, the selected weights and the APM's nearer
-// point learn each coded bit; see each component.
-//
-// Technique: hashed contexts read through bit histories, mixed in the
-// logistic domain and refined by an APM, as in Matt Mahoney's lpaq1 (2007);
-// the component files say what each takes from it. Coding a number as a
-// length and then its bytes, each in the context of the bytes above it, is
-// ordinary for structured data; the form here was chosen by measurement
-// (docs/stages/stage-5.md).
+// Memory: six tables of 2^slot_bits 16-byte slots, on large pages where
+// granted, plus maps, weights and APM; see memory_bytes().
 #pragma once
 
 #include "codec/two_way.hpp"
@@ -101,9 +68,8 @@ struct NumberField {
     }
 };
 
-// The multipliers of mix(): odd 64-bit constants and nothing more. They are
-// the values of stage 2's hash multiplier and stage 3's two word keys, which
-// the design was measured with; any good hash would do.
+// The multipliers of mix(): arbitrary odd constants, the values the design
+// was measured with.
 inline constexpr std::uint64_t kMixOffset = 0x9E3779B97F4A7C15;
 inline constexpr std::uint64_t kMixFirst = 0xD6E8FEB86659FD93;
 inline constexpr std::uint64_t kMixSecond = 0x2545F4914F6CDD1D;
@@ -185,14 +151,11 @@ public:
     }
 
     // `u`, below 2^(8 * field.width), as its length and then its bytes. Only
-    // the first `modelled_bytes` of them are predicted; the rest are coded
-    // at one half per bit and touch no table, for bytes with nothing to
-    // learn.
+    // the first `modelled_bytes` are predicted; the rest cost one half per
+    // bit and touch no table.
     //
-    // A decoder can be handed a length the encoder never writes: more bytes
-    // than the field has, or a number whose first byte is zero. The length
-    // is then cut to the field's width, so nothing is indexed out of range,
-    // and valid() turns false.
+    // A decoded length beyond the field's width is cut to it, so nothing is
+    // indexed out of range, and valid() turns false.
     template <codec::TwoWayCoder C>
     [[nodiscard]] std::uint64_t number(C& coder, NumberField field, const Contexts& contexts,
                                        std::uint64_t u, int modelled_bytes) noexcept {
@@ -289,9 +252,8 @@ private:
         }
     }
 
-    // Starts loading the buckets of both nibbles of the byte `value`, coded
-    // as `symbol` with these contexts and this prefix. For the encoder,
-    // which knows the byte before it codes it.
+    // Fetches the buckets of both nibbles of `value`, for an encoder, which
+    // knows the byte before coding it.
     void prefetch_byte(Symbol symbol, const Contexts& contexts, std::uint64_t prefix,
                        std::uint32_t value) const noexcept {
         const Keys table_keys = keys(symbol, contexts, prefix);
@@ -299,13 +261,10 @@ private:
         prefetch_nibble(table_keys, model::kNibbleDone + (value >> 4));
     }
 
-    // Codes the four bits of `value`. `marker` says which nibble of the
-    // symbol this is, `partial` is the symbol's bits so far after a leading
-    // 1, and `weights` is kFirstWeights or kSecondWeights. If `then` is
-    // SecondNibble, this is a byte's first nibble, and it also fetches the
-    // second's buckets: at once when encoding, since `value` is that
-    // nibble's marker less kNibbleDone, and when decoding after three bits,
-    // the two markers still possible.
+    // Codes the four bits of `value`. `marker` says which nibble this is,
+    // `partial` the bits so far after a leading 1. If `then` is SecondNibble,
+    // it also fetches the second nibble's buckets: at once when encoding,
+    // after three bits (two candidates) when decoding.
     template <codec::TwoWayCoder C>
     [[nodiscard]] std::uint32_t code_nibble(C& coder, Symbol symbol, const Keys& table_keys,
                                             std::uint32_t marker, std::uint32_t partial,

@@ -1,12 +1,10 @@
 // CPRESS_ALWAYS_INLINE: inlines a function at every call, where the
-// compiler's own judgement would keep it out of line. Only for a function a
-// measurement shows it pays for; the comment at each use says what was
-// measured.
+// compiler would keep it out of line. Only where a measurement shows it
+// pays; the comment at each use says why.
 //
-// A macro, and with prefetch.hpp one of the two preprocessor conditionals
-// in model code: each compiler spells this its own way, and an attribute
-// one compiler does not know is a warning on another. A compiler with
-// neither spelling gets plain `inline`, which is correct, only slower.
+// A macro, because each compiler spells it differently and an unknown
+// attribute is a warning. A compiler with neither spelling gets plain
+// `inline`: correct, only slower.
 #pragma once
 
 #if defined(__GNUC__) || defined(__clang__)

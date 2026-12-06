@@ -85,22 +85,12 @@ std::uint32_t least_confidence(Mix6& model, std::string_view text) {
 }
 
 // A text repeated: by the third repetition every bit is predicted with a
-// confidence that follows from the parts.
-//
-// No byte occurs twice in the text, so at every order a context has exactly
-// one successor and no counter ever sees both a 0 and a 1. By the third
-// repetition each counter consulted has been updated at least once, by the
-// second repetition, with the bit that comes again now:
-//   - it predicts that bit at least as strongly as a counter does after one
-//     update, kOnceSeenP12;
-//   - so all six inputs are at least stretch(kOnceSeenP12), on the right side;
-//   - no weight is below kWeightInitial, because an input that is right or
-//     silent never loses weight.
-// The mix is therefore at least squash(6 * stretch(kOnceSeenP12) / 4).
-//
-// This assumes no two of the text's contexts share a slot. At this level and
-// for this text none do; if the hash or the text changes and two collide,
-// the test fails and the text needs changing, not the threshold.
+// confidence that follows from the parts. No byte occurs twice, so every
+// counter has seen only the bit that comes again: each input is at least
+// stretch(kOnceSeenP12) the right way, and no weight has fallen below
+// kWeightInitial, so the mix is at least squash(6 * stretch(kOnceSeenP12) / 4).
+// This assumes no two contexts share a slot; if a change makes two collide,
+// change the text, not the threshold.
 void test_learns_a_repeated_text() {
     constexpr std::string_view kText = "abcdefghijklmnopqrstuvwxyz";
     constexpr int kLevel = 16;

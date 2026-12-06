@@ -1,14 +1,10 @@
-// Binary arithmetic coder: turns a stream of (bit, probability) pairs into
-// bytes and back. Header-only so it inlines into the codec driver.
+// Binary arithmetic coder: turns (bit, probability) pairs into bytes and
+// back. The carryless 32-bit coder of Matt Mahoney's lpaq and paq8: an
+// interval [low, high] narrows with each bit, and a byte goes out once the
+// top bytes of low and high agree.
 //
-// Technique: the carryless 32-bit coder of Matt Mahoney's lpaq and paq8
-// family. The state is an inclusive interval [low, high]; each coded bit
-// narrows it, and a byte is emitted as soon as the top bytes of low and high
-// agree, because they can never change again.
-//
-// Probabilities are P(bit = 1) as 12-bit integers (`p12`) in [1, 4095]; see
-// model/predictor.hpp. The coder is correct for *any* p12 in that range on
-// any bit: a poor prediction costs bits, never correctness.
+// Probabilities are p12s in [1, 4095] (model/predictor.hpp). Any p12 codes
+// any bit correctly; a poor one only costs bits.
 #pragma once
 
 #include "cpress/cpress.hpp"
@@ -24,23 +20,17 @@ namespace cpress::coder {
 // decoder always holds this many that it has read but not yet used up.
 inline constexpr std::size_t kCodeBytes = 4;
 
-// The most payload bytes one decision moves past: a byte shifts out only
-// while the top bytes of low and high agree, and after four shifts low is
-// all zeros and high all ones. A caller that hands the decoder its payload
-// a block at a time counts on this (Decoder::read_on()).
+// The most payload bytes one decision moves past: after four shifts low is
+// all zeros and high all ones. Decoder::read_on() counts on it.
 inline constexpr std::size_t kMostBytesPerDecision = kCodeBytes;
 
 namespace detail {
 
 inline constexpr std::uint32_t kTopByteMask = 0xFF000000u;
 
-// The point that divides [low, high] in proportion p12 : (4096 - p12).
-// Bit 1 takes [low, mid] and bit 0 takes [mid + 1, high].
-//
-// Requires low < high and p12 in [1, 4095]. The 64-bit product is exact
-// (at most 2^32 * 2^12). Because p12 < 4096, floor((high - low) * p12 / 4096)
-// is strictly less than high - low, so low <= mid < high and both halves are
-// never empty.
+// The point dividing [low, high] in proportion p12 : (4096 - p12); bit 1
+// takes [low, mid], bit 0 [mid + 1, high]. Requires low < high. Since
+// p12 < 4096, low <= mid < high, so neither half is empty.
 [[nodiscard]] constexpr std::uint32_t split(std::uint32_t low, std::uint32_t high,
                                             std::uint32_t p12) noexcept {
     assert(low < high);
@@ -49,17 +39,13 @@ inline constexpr std::uint32_t kTopByteMask = 0xFF000000u;
     return low + static_cast<std::uint32_t>((range * p12) >> model::kProbBits);
 }
 
-// True while the top bytes of low and high agree, i.e. while a byte can be
-// shifted out. After the loop that drains this, low and high differ in their
-// top byte, which is what guarantees low < high.
+// True while a byte can be shifted out. Once drained, low and high differ
+// in their top byte, which keeps low < high.
 [[nodiscard]] constexpr bool top_byte_settled(std::uint32_t low, std::uint32_t high) noexcept {
     return ((low ^ high) & kTopByteMask) == 0;
 }
 
-// Shifting a settled byte out. low and high are the first 32 bits of
-// numbers that go on for ever: low followed by zeros, high by ones, since
-// the interval includes high and everything just below it. So the byte that
-// shifts into view is 0x00 for low and 0xFF for high.
+// Bytes shifted in: low continues with zeros, high with ones.
 inline constexpr std::uint32_t kLowShiftIn = 0x00u;
 inline constexpr std::uint32_t kHighShiftIn = 0xFFu;
 
@@ -70,12 +56,10 @@ public:
     // Appends to `output`; bytes already in it are left alone.
     explicit Encoder(Bytes& output) noexcept : output_(&output) {}
 
-    // Codes `bit` (0 or 1) given p12 = P(bit = 1) in [1, 4095].
-    //
-    // Appends to a std::vector, so this can allocate and, on memory
-    // exhaustion, terminate. It is the one tolerated exception to "the
-    // per-bit loop does not allocate" at this stage: the driver reserves
-    // ahead so growth is rare. The coder itself never throws.
+    // Codes `bit` given p12 = P(bit = 1) in [1, 4095]. Appends to a vector,
+    // so it can allocate (and terminate if memory runs out): the one
+    // exception to a per-bit loop without allocation; the driver reserves
+    // ahead so growth is rare.
     // NOLINTNEXTLINE(bugprone-exception-escape): allocation failure terminates, by design.
     void encode(int bit, std::uint32_t p12) noexcept {
         assert(bit == 0 || bit == 1);
@@ -93,9 +77,7 @@ public:
         assert(low_ < high_);
     }
 
-    // Writes the four bytes of `low`, most significant first. Any value in
-    // [low, high] would do; `low` needs no arithmetic. Call exactly once,
-    // after the last bit. The payload is then (bytes emitted by encode) + 4.
+    // Writes the four bytes of `low`. Call once, after the last bit.
     // NOLINTNEXTLINE(bugprone-exception-escape): allocation failure terminates, by design.
     void finish() noexcept {
         for (int shift = 24; shift >= 0; shift -= 8) {
@@ -109,9 +91,8 @@ private:
     std::uint32_t high_ = 0xFFFFFFFFu;
 };
 
-// Reads the payload from a span: the whole payload, or a window onto it that
-// the caller moves on between decisions with read_on(). Either way the bit
-// loop reads memory, and the decoder never reads past what it was given.
+// Reads the payload from a span, whole or a window the caller moves with
+// read_on(); never past what it was given.
 class Decoder {
 public:
     // Reads the first kCodeBytes payload bytes. The payload must outlive the
@@ -122,11 +103,8 @@ public:
         }
     }
 
-    // Returns the next bit given the same p12 the encoder used.
-    //
-    // Invariant, true for every payload including corrupt ones: low <= code
-    // <= high. Each step keeps the half that contains `code`, and shifting
-    // preserves containment because the shifted-out top bytes are equal.
+    // Returns the next bit, given the encoder's p12. Invariant, for any
+    // payload: low <= code <= high.
     [[nodiscard]] int decode(std::uint32_t p12) noexcept {
         const std::uint32_t mid = detail::split(low_, high_, p12);
         assert(low_ <= code_ && code_ <= high_);
@@ -151,9 +129,8 @@ public:
         return overrun_;
     }
 
-    // Payload bytes actually read, in every span it was given. For a correct
-    // payload of N + 4 bytes this is exactly N + 4 once the last bit is
-    // decoded, so a truncated or extended payload is detectable.
+    // Payload bytes read so far. A correct payload is consumed exactly once
+    // the last bit is decoded, so truncation and extension show.
     [[nodiscard]] std::uint64_t consumed() const noexcept {
         return read_before_ + position_;
     }
@@ -163,12 +140,10 @@ public:
         return payload_.size() - position_;
     }
 
-    // Reads on from `window`, which starts with the unread() bytes and goes
-    // on with the payload's next bytes, and must outlive the decoder or the
-    // next read_on(). What it decodes is the same as from the whole payload
-    // as long as each decision finds what it needs in the span: a caller
-    // that keeps kMostBytesPerDecision bytes unread for each decision to
-    // come, or the rest of the payload, gets that.
+    // Reads on from `window`: the unread() bytes, then the payload's next
+    // ones. It must outlive the decoder or the next read_on(). Decoding is
+    // unchanged if each decision has kMostBytesPerDecision bytes unread, or
+    // the rest of the payload.
     void read_on(ByteView window) noexcept {
         assert(window.size() >= unread());
         read_before_ += position_;

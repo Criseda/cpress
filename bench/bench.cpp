@@ -3,24 +3,11 @@
 //
 //   cpress-bench [--codec <name>] [--csv <path>] [--cpu <n>] [--repeat <k>] <file>...
 //
-// Each file is measured in its own child process (this same executable run
-// with --one), so the peak-memory figure belongs to that file alone. The
-// figure covers the whole process, including the input and output buffers.
-//
-// A codec that streams is measured file to file, as cpress runs it, and
-// never holds the input: the ITCH codec's benchmark is a day of market
-// data, 8.25 GB, and a word codec's peak is its model's alone. A file that
-// is ITCH messages and nothing else also gets its size per message, which is
-// how market data compressors are compared.
-//
-// Timings on a desktop vary by several percent from run to run, more on a
-// processor with cores of two speeds. --cpu pins the child to one logical
-// processor, and --repeat runs the round trip k times in the child and
-// reports the fastest of each direction: the run least disturbed by anything
-// else. Every row carries the archive's CRC-32, so it says whether the
-// output was the same as well as how large it was, and how much of each
-// model the operating system put on large pages, which the speed depends on
-// and the program cannot choose.
+// Each file is measured in a child process (this executable with --one), so
+// its peak memory is its own. A codec that streams is measured file to
+// file, as cpress runs it. --cpu pins the child to one logical processor,
+// and --repeat keeps the fastest of k round trips. Each row records the
+// archive's CRC-32 and how much of the model got large pages.
 #include "checked_stream.hpp"
 #include "codec/buffer_stream.hpp"
 #include "cpress/cpress.hpp"
@@ -186,11 +173,8 @@ bool csv_accepts_rows(const fs::path& path) {
     return false;
 }
 
-// The bytes of memory put on large pages so far, by whichever count the
-// platform keeps: the model's own on Windows, where each block is granted
-// large pages or not when it is allocated; the kernel's on Linux, which
-// backs a block with them page by page as it is touched, and counts them
-// for every process at once.
+// The bytes on large pages so far: the model's own count on Windows; on
+// Linux the kernel's, for every process at once.
 std::uint64_t large_page_bytes_so_far() {
     return cpress::model::large_page_bytes_granted() + platform::huge_page_bytes_faulted();
 }
@@ -238,9 +222,8 @@ Input inspect(const fs::path& path) {
     return input;
 }
 
-// The archive's size and CRC-32, the fastest compression and decompression
-// of `repeat`, and the process's peak memory after the first compression,
-// before anything was decompressed.
+// The archive's size and CRC-32, the fastest of `repeat` each way, and the
+// peak memory after the first compression.
 struct Measurement {
     std::uint64_t archive_size = 0;
     std::uint32_t archive_crc32 = 0;
@@ -262,11 +245,9 @@ bool same_archive_as_first(Measurement& result, int run, std::uint64_t size, std
     return false;
 }
 
-// Compresses and decompresses the file at `path` `repeat` times in memory,
-// keeping the fastest time of each. Every round trip must restore the input
-// and every archive must have the first one's size and CRC-32; otherwise
-// returns nothing, having said which. Each run's archive is freed before
-// the next, so the peak memory of a row does not depend on `repeat`.
+// Round-trips the file `repeat` times in memory, keeping the fastest of
+// each direction. Every run must restore the input and give the same
+// archive; otherwise says which and returns nothing.
 std::optional<Measurement> measure_in_memory(const fs::path& path, const cpress::Codec& codec,
                                              int repeat) {
     const cpress::Bytes input = cpress::read_file(path);
@@ -330,13 +311,9 @@ private:
     fs::path path_;
 };
 
-// The same for a codec that streams, so that a file larger than memory can
-// be measured: the input is never held, and nor is a restored copy. The
-// compression is file to file, and its time includes reading the input and
-// writing the archive to the temporary directory. The decompression reads
-// the archive a block at a time, as decompress_file() does, into a sink
-// that keeps nothing. The round trip is checked by the size and the CRC-32
-// of what came out, against those of `input`.
+// The same for a streaming codec, so a file larger than memory can be
+// measured: compression is file to file, and decompression goes into a sink
+// that keeps nothing, checked by size and CRC-32.
 std::optional<Measurement> measure_streamed(const fs::path& path, const Input& input,
                                             const cpress::Codec& codec, int repeat) {
     const TemporaryFile archive_file;

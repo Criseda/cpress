@@ -33,7 +33,7 @@ struct Sample {
     cpress::Bytes data;
 };
 
-// Text whose words repeat, so that codecs 5 and 6 build a dictionary and
+// Text whose words repeat, so that codecs 5 to 9 build a dictionary and
 // the match models find matches.
 cpress::Bytes text_sample() {
     constexpr std::string_view kSentence =

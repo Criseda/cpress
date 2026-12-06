@@ -205,12 +205,9 @@ void test_reused_reference_replaces_the_order() {
     CHECK(table.evictions() == 0);
 }
 
-// The invariant, under everything at once: the smallest table, sixteen
-// entries in two buckets, so that almost every add evicts; references drawn
-// from a small range, so that they are reused; a few stocks. After every
-// operation the lists are walked: each has `live` orders, all in use, of
-// that stock, newest first, each found by its reference at its own place.
-// Under ASan this is also the test that nothing is read outside the table.
+// The invariant, under everything at once: the smallest table, so almost
+// every add evicts; reused references; a few stocks. After every operation
+// each list is walked and checked. Under ASan, nothing is read outside.
 void test_invariant_under_random_operations() {
     constexpr int kOperations = 100'000;
     constexpr std::uint16_t kStocks = 4;

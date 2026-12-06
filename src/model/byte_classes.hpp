@@ -1,15 +1,10 @@
-// Byte classes: a coarse name for each byte value, and the keys codec 7
-// makes from the classes of the last few bytes.
+// Byte classes: a coarse name for each byte value, and codec 7's keys from
+// the classes of the last few bytes. Exact bytes see "the " and "and " as
+// strangers; their classes see a short word just ending. Twelve classes
+// reach back further than any byte order, in far fewer contexts.
 //
-// A context of exact bytes sees "the " and "and " as strangers. The classes
-// of the same bytes, lower case three times and a space, say what both
-// have in common: a short word has just ended. Twelve classes reach back
-// further than any byte order, in a context that has far fewer values, so
-// it learns fast and is found again often.
-//
-// The sixteen classes are this project's own grouping, for the word stream
-// that codec 5's transform writes, where control bytes are its flags and
-// escape, and bytes of 128 and up are its codes as well as UTF-8.
+// Sixteen classes, this project's own, for the word stream (control bytes
+// are its flags; 128 and up its codes and UTF-8):
 //
 //   0   control bytes, but line feed        8   , ; :
 //   1   line feed                           9   ' "
@@ -20,15 +15,11 @@
 //   6   128 and up                          14  = & # *
 //   7   . ! ?                               15  the rest
 //
-// The history of classes is a 64-bit word of 4-bit classes, the newest in
-// the lowest four bits; it starts at 0, as if sixteen control bytes came
-// first.
+// The history is a 64-bit word of 4-bit classes, newest lowest, starting
+// at 0.
 //
-// Memory: a 256-byte table, built at compile time.
-//
-// Technique: a context of recent character classes, and mixer weights
-// chosen by the classes of the last bytes, are mcm's (Mathieu Chartier,
-// 2015), read and not copied (docs/stages/stage-9.md, section 1).
+// Technique: class contexts and class-chosen weights are mcm's (Mathieu
+// Chartier, 2015), read and not copied.
 #pragma once
 
 #include <array>
@@ -80,9 +71,8 @@ inline constexpr std::array<std::uint8_t, 256> kClassOf = make_classes();
     return history & ((std::uint64_t{1} << (count * kClassBits)) - 1);
 }
 
-// Folds the high bits of a product into its low bits, as words::mix() in
-// mix9.hpp does for the word keys, so that the top bits the marker shift
-// drops still count.
+// Folds a product's high bits into its low bits, as words::mix() does, so
+// the bits the marker shift drops still count.
 [[nodiscard]] constexpr std::uint64_t fold(std::uint64_t hash) noexcept {
     return hash ^ (hash >> 29);
 }
@@ -101,15 +91,12 @@ inline constexpr std::array<std::uint8_t, 256> kClassOf = make_classes();
     return (history << kClassBits) | class_of(byte);
 }
 
-// The classes the two class tables are keyed by: twelve and six. Section 2
-// of the brief found 10 and 5 to 16 and 7 within 0.2% on e30.
+// The classes the two class tables are keyed by: twelve and six.
 inline constexpr int kLongClasses = 12;
 inline constexpr int kShortClasses = 6;
 
-// Each key multiplies the classes by an odd constant and adds a small one
-// of its own, as the word keys add 1 and 2, then folds. The short key adds
-// kShortOffset to the classes first. These are the constants the prototype
-// was measured with; other odd ones would do as well.
+// Each key multiplies the classes by an arbitrary odd constant, adds a
+// small one of its own, and folds; the short key adds kShortOffset first.
 inline constexpr std::uint64_t kLongKey = 0x9FB21C651E98DF25;
 inline constexpr std::uint64_t kShortKey = 0xD6E8FEB86659FD93;
 inline constexpr std::uint64_t kShortOffset = 0x100000;

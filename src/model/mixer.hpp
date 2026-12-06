@@ -1,45 +1,22 @@
-// Mixer: combines several predictions of the same bit into one, and learns
-// online how far to trust each.
-//
-// Predictions arrive stretched (see logistic.hpp for why). The output is the
-// squash of their weighted sum:
+// Mixer: combines stretched predictions of one bit (logistic.hpp) and
+// learns online how far to trust each.
 //
 //   p12 = squash(sum of weight[i] * st[i])
+//   after the bit: weight[i] += st[i] * (bit - p) * rate
 //
-// Update rule: after the bit is known, each weight moves in proportion to
-// its own input and to the error of the mix:
+// The update is gradient descent on the bit's coding cost: an input that
+// argued for the bit that came gains weight.
 //
-//   weight[i] += st[i] * (bit - p) * learning rate
+// Weight sets: the caller selects one per bit, so trust can depend on
+// context. With a decaying rate (codec 7 on), each set learns fast at first
+// and settles to the base rate after 202 updates.
 //
-// An input that argued for the bit that came (st and error of the same sign)
-// gains weight; one that argued against it loses weight; one that said
-// nothing (st = 0) is left alone. This is one step of gradient descent on
-// the cost of coding the bit, -ln of the probability given to it: the
-// derivative of that cost with respect to weight[i] is -(bit - p) * st[i].
+// Weights are 16.16 fixed point, clamped to +-kWeightLimit.
+// Memory: weight_sets * Inputs * 4 bytes, or with a decaying rate one
+// 64-byte line per set.
 //
-// Weight sets. A mixer holds several weight vectors and uses the one the
-// caller selects, so which inputs deserve trust can depend on where in the
-// data the coder is. Only the selected set is read or trained.
-//
-// A decaying learning rate, for codec 7. A set that has seen few bits
-// should learn fast and one that has seen many should settle; with one set
-// per byte that hardly matters, since each sees millions of updates, but
-// codec 7 has 262,144, chosen per bit. Each set then keeps its own rate,
-// which starts at kRateInitial sixteenths of the base rate and falls by a
-// sixteenth with every update until it reaches the base rate, after 202
-// updates. From there it learns exactly as a mixer without the decay.
-//
-// Fixed point: weights are 16.16 signed, in [-kWeightLimit, kWeightLimit].
-//
-// Memory: weight_sets * Inputs * 4 bytes; with a decaying rate,
-// weight_sets * 64 bytes for up to 15 inputs, one set and its rate to a
-// cache line.
-//
-// Technique: the mixer of Matt Mahoney's PAQ7 and later, here in the single
-// layer form of lpaq1. The derivation of the update from coding cost is in
-// his Data Compression Explained, section 4.3.2; training mixing weights on
-// coding cost goes back to PAQ6 (Mahoney, Adaptive Weighing of Context
-// Models for Lossless Data Compression, 2005).
+// Technique: the mixer of Matt Mahoney's PAQ7 and lpaq1; the derivation is
+// in his Data Compression Explained, section 4.3.2.
 #pragma once
 
 #include "model/logistic.hpp"
@@ -66,11 +43,9 @@ inline constexpr std::int32_t kWeightOne = static_cast<std::int32_t>(1U << kWeig
 // usable mix, before anything is learned.
 inline constexpr std::int32_t kWeightInitial = kWeightOne / 4;
 
-// Weights are clamped to +-8.0. Compression does not need it: on enwik8 no
-// weight passes 1.6. It exists for the decoder. A crafted archive can feed
-// the mixer any bit sequence, and without a bound a weight could be walked
-// up until the arithmetic overflowed, which for signed integers is
-// undefined behaviour.
+// Weights are clamped to +-8.0, for the decoder's sake: compression never
+// needs it (on enwik8 no weight passes 1.6), but a crafted archive could
+// otherwise walk a weight into signed overflow.
 inline constexpr std::int32_t kWeightLimit = 8 * kWeightOne;
 
 // The learning rate: a weight moves by st * error / 2^kLearningShift, rounded
@@ -79,9 +54,8 @@ inline constexpr int kLearningShift = 13;
 inline constexpr std::int32_t kLearningRounding =
     static_cast<std::int32_t>(1U << (kLearningShift - 1));
 
-// A decaying rate is in sixteenths of that base rate: it starts at
+// A decaying rate is in sixteenths of the base rate: it starts at
 // kRateInitial, 13.6 times the base, and falls to kRateFinal, the base.
-// Chosen in the prototype (docs/stages/stage-9.md, section 2).
 inline constexpr int kRateBits = 4;
 inline constexpr std::uint16_t kRateFinal = 1U << kRateBits;
 inline constexpr std::uint16_t kRateInitial = 218;
@@ -126,9 +100,8 @@ public:
         return std::uint64_t{weight_sets} * sizeof(Row);
     }
 
-    // Chooses the weight set that mix() and update() use, until the next
-    // select(). Call it between an update() and the next mix(), never
-    // between a mix() and its update().
+    // Chooses the weight set that mix() and update() use. Call it between an
+    // update() and the next mix().
     void select(std::size_t weight_set) noexcept {
         assert(weight_set < rows_.size());
         selected_ = weight_set;
@@ -148,13 +121,9 @@ public:
         // in magnitude, so three of them can already pass 2^31.
         std::int64_t dot = 0;
         const Weights& weights = rows_[selected_].weights;
-        // The inputs are kept for update() one at a time in this loop, for
-        // speed; `st_ = st;` after it is the plain form. The caller has just
-        // written `st` four bytes at a time, and MSVC copied the array whole,
-        // sixteen bytes at a time: a read that spans several writes still on
-        // their way to the cache waits for all of them (a failed store
-        // forward). Codec 9 on 4 MB of enwik8 under MSVC then ran 3% fewer
-        // instructions in 3% fewer cycles (VTune); GCC's code was no slower.
+        // The inputs are kept one at a time in this loop, for speed; the plain
+        // form is `st_ = st;` after it. MSVC copied the array wide, just after
+        // the caller wrote it narrow, which stalls (a failed store forward).
         for (std::size_t i = 0; i < Inputs; ++i) {
             assert(st[i] >= -kStretchMax && st[i] <= kStretchMax);
             dot += std::int64_t{weights[i]} * st[i];
@@ -177,9 +146,8 @@ public:
             learn_decaying(row, error);
         } else {
             for (std::size_t i = 0; i < Inputs; ++i) {
-                // 32 bits are enough: |st * error| <= kStretchMax * kProbMax
-                // < 2^23, so the rounded step is at most 2^10, and a weight
-                // is at most kWeightLimit = 2^19 before the step is added.
+                // 32 bits suffice: |st * error| < 2^23, so a step is at most
+                // 2^10, and a weight at most kWeightLimit = 2^19.
                 const std::int32_t step = ((st_[i] * error) + kLearningRounding) >> kLearningShift;
                 row.weights[i] = clamp_weight(row.weights[i] + step);
             }
@@ -215,14 +183,10 @@ private:
     }
 
     // update() at the set's own rate, which then decays. At kRateFinal the
-    // step is exactly the plain one, since (x * 16 + 2^16) >> 17 ==
-    // (x + 2^12) >> 13.
+    // step equals the plain one.
     //
-    // In 32 bits, for speed, with error * rate worked out once rather than
-    // per input: kDecayingStepBound below proves nothing overflows, so the
-    // steps are exactly those of 64-bit arithmetic, and the loop is one
-    // multiply per input rather than two. Codec 9 decoded 4 MB of enwik8 in
-    // 6.6% fewer instructions (GCC, callgrind).
+    // In 32 bits, with error * rate worked out once, for speed: one multiply
+    // per input instead of two. kDecayingStepBound proves nothing overflows.
     void learn_decaying(Row& row, std::int32_t error) noexcept {
         const std::int32_t scaled_error = error * row.rate;
         if (row.rate > kRateFinal) --row.rate;
@@ -233,10 +197,8 @@ private:
         }
     }
 
-    // std::clamp(weight, -kWeightLimit, kWeightLimit), for speed: std::clamp
-    // returns a reference, and MSVC 19.51 then compiles the update loops to
-    // slower code. Codec 9 ran about 3% faster both ways with this; GCC's
-    // code ran no faster or slower.
+    // std::clamp(weight, -kWeightLimit, kWeightLimit), for speed: MSVC
+    // compiled std::clamp, which returns a reference, to slower loops.
     [[nodiscard]] static constexpr std::int32_t clamp_weight(std::int32_t weight) noexcept {
         if (weight < -kWeightLimit) return -kWeightLimit;
         if (weight > kWeightLimit) return kWeightLimit;

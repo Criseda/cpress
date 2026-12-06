@@ -1,19 +1,12 @@
-// The operating-system calls behind TableAllocator (model/table_allocator.hpp):
-// large pages where the platform grants them without new privileges, and
-// ordinary memory where it does not. One block per platform; each frees a
-// block the same way whether or not it got large pages, so deallocation
-// needs to know only the block's size.
+// The operating-system calls behind TableAllocator: large pages where the
+// platform grants them without new privileges, ordinary memory otherwise.
+// A block is freed the same way whether or not it got large pages.
 //
-//   Linux     aligned to a large page, then madvise(MADV_HUGEPAGE) before
-//             the memory is first touched. Transparent huge pages set to
-//             "madvise" or "always", as most distributions ship them, then
-//             back the block with 2 MiB pages as they can.
+//   Linux     aligned to a large page, madvise(MADV_HUGEPAGE) before first
+//             touch; transparent huge pages then back it as they can
 //   Windows   VirtualAlloc(MEM_LARGE_PAGES), which needs the "Lock pages in
-//             memory" privilege; an administrator must grant it, and it is
-//             off by default. Without it, VirtualAlloc with ordinary pages.
-//             Each block granted large pages is counted, for
-//             large_page_bytes_granted().
-//   Elsewhere ordinary memory.
+//             memory" privilege, off by default; else ordinary pages
+//   Elsewhere ordinary memory
 #include "model/table_allocator.hpp"
 
 #include <atomic>
@@ -48,9 +41,8 @@ constexpr std::align_val_t kCacheLineAlignment{kCacheLineBytes};
 #if defined(_WIN32) || defined(__linux__)
 
 // `bytes` rounded up to a multiple of `unit`, a power of two. Throws
-// std::bad_alloc if that does not fit in a std::size_t. Only the platforms
-// with large pages round, so only they have it: elsewhere it would be an
-// unused function, which is a warning.
+// std::bad_alloc on overflow. Only where large pages exist, or it would be
+// an unused function, a warning.
 std::size_t round_up(std::size_t bytes, std::size_t unit) {
     if (bytes > std::numeric_limits<std::size_t>::max() - (unit - 1)) throw std::bad_alloc();
     return (bytes + (unit - 1)) & ~(unit - 1);
@@ -60,10 +52,8 @@ std::size_t round_up(std::size_t bytes, std::size_t unit) {
 
 #ifdef _WIN32
 
-// Holding the privilege is not enough: a process must also enable it in its
-// own token before VirtualAlloc will grant large pages. That changes nothing
-// outside this process, and fails, harmlessly, for an account that does not
-// hold the privilege.
+// The privilege must also be enabled in the process's own token. This
+// changes nothing outside the process, and fails harmlessly without it.
 bool enable_lock_memory_privilege() noexcept {
     LUID lock_memory{};
     if (LookupPrivilegeValueA(nullptr, "SeLockMemoryPrivilege", &lock_memory) == 0) return false;

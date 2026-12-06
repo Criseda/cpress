@@ -1,19 +1,13 @@
-// PayloadWindow: a payload read a block at a time, for a coder::Decoder.
+// PayloadWindow: a payload read a block at a time, for a coder::Decoder,
+// whose bit loop reads a span and may not call a ByteSource.
 //
-// The decoder reads its payload from a span, in the bit loop, where nothing
-// may call a ByteSource. So decoding goes in steps, a byte or a message, and
-// before each step top_up() makes sure the decoder has the bytes the step
-// can read: if fewer than `margin` of the span are unread, it moves them to
-// the front of its buffer, fills the rest from the source, and hands the
-// decoder the new span (coder::Decoder::read_on()). A step reads at most
-// kMostBytesPerDecision bytes for each decision it codes, so a margin of
-// that many for each decision a step can code gives the decoder everything
-// it would have read from the whole payload. Were a step ever to need more,
-// the decoder would find the span's end, report an overrun and the archive
-// would be refused, never misread.
+// Decoding goes in steps (a byte, a message). Before each, top_up() makes
+// sure `margin` bytes are unread, refilling from the source and handing the
+// decoder the new span. A margin of kMostBytesPerDecision per decision
+// gives the decoder all it would read from the whole payload; a step that
+// needed more would be refused as an overrun, never misread.
 //
-// Memory: a block and the margin, or the payload and the margin if that is
-// smaller.
+// Memory: a block and the margin, or less for a small payload.
 #pragma once
 
 #include "codec/buffer_stream.hpp"

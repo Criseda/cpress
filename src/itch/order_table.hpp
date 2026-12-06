@@ -1,46 +1,32 @@
-// OrderTable: the orders that are alive, found by reference number, and for
-// each stock the list of its live orders, newest first.
+// OrderTable: the live orders, found by reference number, and for each
+// stock its live orders, newest first.
 //
-// What an order is. An add message puts an order on the exchange's book: so
-// many shares of one stock, to buy or to sell, at a price. It gives the
-// order a reference number, and every later message about the order (an
-// execution, a cancel, a delete, a replace) carries that 64-bit number and
-// little else. A model that remembers the order knows the rest: its stock,
-// side, shares and price need no bits. And the number itself, which is
-// nearly incompressible, can be replaced by something small: the order's
-// place among its stock's live orders. Most messages are about recent
-// orders, so most places are small.
+// An add message gives an order a 64-bit reference; later messages about it
+// carry that reference and little else. Remembering the order means its
+// stock, side, shares and price cost nothing, and the reference, nearly
+// incompressible, can be coded as the order's place in its stock's list,
+// which is usually small.
 //
-//   entry     32 bytes: reference, newer and older in its stock's list (as
-//             entry indices), shares, price, locate, side, and whether the
-//             entry is in use
-//   bucket    kWays = 8 entries, 256 bytes, four cache lines
-//   table     2^order_bits entries; a reference's bucket is the top
-//             order_bits - 3 bits of reference * kHashMultiplier
-//   add       the first free entry of the bucket; if there is none, the
-//             order with the smallest reference is removed first, exactly as
-//             remove() would remove it
+//   entry   32 bytes: reference, newer and older (entry indices), shares,
+//           price, locate, side, in use
+//   bucket  kWays = 8 entries, 256 bytes
+//   table   2^order_bits entries; the bucket is the top bits of
+//           reference * kHashMultiplier
+//   add     the bucket's first free entry, else evict its smallest
+//           reference, the oldest order
 //
-// Why bounded. The decoder allocates the table from a level stored in the
-// archive, checked against a compile-time maximum, like every other table
-// (docs/style.md, Errors). It cannot grow.
-// Why the smallest reference goes. References grow with time, so it is the
-// oldest order in the bucket and the one least likely to be named again.
-// What an eviction costs. A later message that names the order does not
-// find it, and the model codes the reference in full. Nothing breaks.
+// The table is bounded: the decoder sizes it from a checked level in the
+// archive (docs/style.md, Errors). An evicted order is coded in full if
+// named again; nothing breaks.
 //
-// The lists are doubly linked through the table. An entry never moves, so
-// the indices stay good. The table keeps each stock's newest order and
-// count itself, because an eviction, or an order named in full, can belong
-// to a stock other than the one the message at hand is about.
+// The lists are doubly linked through the table; entries never move. Each
+// stock's newest order and count are kept here, since an eviction can
+// belong to any stock.
 //
-// Invariant: a stock's list holds exactly its live entries, `live` of them;
-// following `older` from `newest` reaches kNone after `live` steps. Every
-// operation keeps it, whatever references it is given: a crafted archive
-// can ask for nothing here that walks off a list.
+// Invariant: a stock's list holds exactly its `live` live entries, whatever
+// references a crafted archive gives.
 //
-// Memory: 2^order_bits * 32 bytes through TableAllocator, and 8 bytes per
-// stock locate.
+// Memory: 2^order_bits * 32 bytes, plus 8 bytes per stock locate.
 #pragma once
 
 #include "itch/schema.hpp"
@@ -73,11 +59,9 @@ struct Order {
 inline constexpr std::uint8_t kBuy = 0;
 inline constexpr std::uint8_t kSell = 1;
 
-// For the benchmark: the orders evicted from the order table of every
-// compression this process has finished. A table too small for its file
-// shows here. Like model::large_page_bytes_granted(), it counts for the
-// whole process, so a caller takes the difference across what it measures.
-// Defined in src/codecs.cpp, where codec 4 adds each compression's count.
+// For the benchmark: orders evicted by every compression this process has
+// finished, so a table too small for its file shows. Process-wide; take
+// differences. Defined in src/codecs.cpp.
 [[nodiscard]] std::uint64_t evictions_recorded() noexcept;
 
 class OrderTable {
@@ -113,9 +97,8 @@ public:
         return nullptr;
     }
 
-    // Adds an order as its stock's newest. An order already there under the
-    // same reference is removed first: the feed never reuses one, but other
-    // input can.
+    // Adds an order as its stock's newest, removing any order already under
+    // the same reference (the feed never reuses one, but other input can).
     void add(std::uint64_t reference, std::uint32_t shares, std::uint32_t price,
              std::uint16_t locate, std::uint8_t side) noexcept {
         if (Order* same = find(reference)) remove(*same);
@@ -174,9 +157,8 @@ public:
     };
 
     // The place of `reference` among the stock's live orders and the order
-    // there, if it is within `limit` of the newest; otherwise `limit` and no
-    // order. At most `limit` steps: the order comes from the same walk, so
-    // a caller that wants both does not walk again with at().
+    // there, if within `limit` of the newest; else `limit` and no order. At
+    // most `limit` steps.
     [[nodiscard]] Placed place_of(std::uint16_t locate, std::uint64_t reference,
                                   std::uint32_t limit) noexcept {
         std::uint32_t index = lists_[locate].newest;

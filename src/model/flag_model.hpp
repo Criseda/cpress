@@ -1,40 +1,22 @@
-// FlagModel: predicts the predicted-byte flag of codec 6, "is the next byte
-// the byte the match model guesses?", so that a byte the model is sure of
-// can be coded as one decision instead of eight.
+// FlagModel: predicts codec 6's predicted-byte flag, "is the next byte the
+// match model's guess?", so a byte the model is sure of costs one decision.
+// The flag pays only where the guess has been right before, so it is
+// predicted from four inputs, mixed (weight set: the match length class):
 //
-// A guess right 82% of the time is not worth a decision of its own: the
-// full model codes those bytes for about a quarter of a bit each, and the
-// flag would cost more (docs/stages/stage-8.md, section 2). What makes the
-// flag cheap is knowing where the guess has been right before, so it is
-// predicted from four inputs, mixed:
+//   outcomes  a probability per match length class and last four outcomes
+//   order 3   bit history of "was the guess right?" for the last 3 bytes
+//             and this guess
+//   order 5   the same for the last 5 bytes
+//   bias      a constant
 //
-//   outcomes   a probability for each match length class and the last four
-//              outcomes of the flag
-//   order 3    the bit history of "was the guess right?" for the last three
-//              bytes and this guess
-//   order 5    the same for the last five bytes and this guess
-//   bias       a constant
+// The histories live in unchecked direct-mapped tables of one state byte;
+// a collision costs a little compression, never correctness.
 //
-// The two histories are bit-history states (state_table.hpp), read through
-// a state map each. They are kept in direct-mapped tables of one byte per
-// entry with no check: a context that lands on another's entry shares its
-// history, which costs a little compression and never correctness. The
-// mixer's weight set is the match's length class.
+// Memory: two tables of 2^table_bits bytes, and under 8 KiB of maps and
+// weights. BasicFlagModel<true> (codec 7 on) has a decaying mixer rate.
 //
-// Memory: two tables of 2^table_bits bytes, through TableAllocator, and
-// under 8 KiB of maps and weights.
-//
-// Update rule: every input learns each outcome, the two entries move on by
-// it, and the mixer learns from its own prediction, as in Mix9. Codec 7's
-// flag model, BasicFlagModel<true>, has a mixer whose rate decays, as its
-// main mixer's does (mixer.hpp): the prototype's switch for the rate
-// changed every mixer, and codec 7 makes the prototype's bytes.
-//
-// Technique: coding the predicted byte as a flag before the byte is LZP
-// (Charles Bloom, "LZP: A New Data Compression Algorithm", Data Compression
-// Conference, 1996); mcm 0.83 codes such a flag ahead of a context-mixing
-// model. Predicting the flag from tables of bit histories keyed by the
-// context and the guess, mixed, is this project's own.
+// Technique: a flag before the byte is LZP (Charles Bloom, 1996), as in mcm
+// 0.83; predicting it from mixed bit histories is this project's own.
 #pragma once
 
 #include "model/context_table.hpp"
@@ -77,9 +59,8 @@ public:
         assert(table_bits >= kMinTableBits && table_bits <= kMaxTableBits);
     }
 
-    // P(the next byte is `guess`) as a p12, given `history`, the bytes
-    // before it, newest in the low byte, and `length`, how many bytes the
-    // match that guesses has agreed. Remembers what update() needs.
+    // P(the next byte is `guess`) as a p12, given the bytes before it and
+    // the match's `length`.
     [[nodiscard]] std::uint32_t predict(std::uint64_t history, std::uint32_t guess,
                                         std::uint32_t length) noexcept {
         assert(guess <= 0xFF);
@@ -120,8 +101,7 @@ private:
     static constexpr int kFarOrder = 5;
     static_assert(kFarOrder < 8, "a context fits in a 64-bit history");
 
-    // Odd 64-bit constants that make each table's key from its context and
-    // the guess. Any would do; these are the ones measured.
+    // Arbitrary odd constants keying each table; the ones measured.
     static constexpr std::uint64_t kNearKey = 0x2545F4914F6CDD1D;
     static constexpr std::uint64_t kFarKey = 0x9E3779B97F4A7C15;
     static constexpr std::uint64_t kGuessKey = 0xD6E8FEB86659FD93;
@@ -147,9 +127,8 @@ private:
         return p22;
     }();
 
-    // The entry of the table whose context is the last `order` bytes of
-    // `history`, keyed by `key`, for `guess`. The 64-bit products wrap;
-    // that is the hash, as in context_table.hpp.
+    // The entry for the last `order` bytes of `history` and `guess`, hashed
+    // by a wrapping multiply.
     [[nodiscard]] std::size_t entry(std::uint64_t history, std::uint32_t guess, int order,
                                     std::uint64_t key) const noexcept {
         const std::uint64_t context = history & ((std::uint64_t{1} << (8 * order)) - 1);

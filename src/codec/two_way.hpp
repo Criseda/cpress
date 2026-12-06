@@ -1,25 +1,14 @@
-// TwoWayCoder: the arithmetic coder behind one call that runs in either
-// direction, so that a model which decides what to code is written once.
+// TwoWayCoder: an arithmetic coder behind one call that runs either way,
+// so a structured model, which decides what to code next, is written once.
 //
-// The bitwise codecs keep the two directions in step by sharing a
-// Predictor: the driver owns the bytes and the model owns the bits. A
-// structured model also decides which field comes next, as a difference
-// from what, in how many bytes. If the encoder and the decoder each had a
-// copy of that logic the copies would drift, so there is one copy, a
-// template over the coder:
+//   code(bit, p12)   encoding: codes `bit`, unchanged
+//                    decoding: sets `bit` to the decoded bit
 //
-//   code(bit, p12)   when encoding, codes `bit` and leaves it as it was;
-//                    when decoding, sets `bit` to the decoded bit.
-//
-// A function above the coder takes a value, codes it and returns it. When
-// encoding, the value passed in is the one to code and comes back
-// unchanged; when decoding, the value passed in is ignored and what comes
-// back is the decoded one. The caller then carries on with the returned
-// value, by the same lines in both directions.
-//
-// kDecoding is for the few places that must differ, all at the edge:
-// reading a field from a message or writing it there, and searching for
-// something's place or walking to a place already known.
+// So a function above it takes a value, codes it and returns it: the value
+// itself when encoding, the decoded one when decoding, and the caller goes
+// on the same way in both directions. kDecoding is for the few places that
+// must differ: reading or writing a field, and searching for a place versus
+// walking to a known one.
 #pragma once
 
 #include "coder/arithmetic_coder.hpp"

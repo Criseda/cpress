@@ -138,12 +138,9 @@ void code_byte(RunTable& table, std::uint64_t context, std::uint32_t byte) {
     }
 }
 
-// In a table of one line, a context whose first nibble has a slot that has
-// learned far more than any new run keeps it, states intact, while a
-// thousand new contexts, each seen once, come and go as runs of count 1:
-// a slot gives way to a group only when it is worth less than
-// kSlotToGroup times the weakest count, and to a slot only when it is worth
-// less than a group's counts summed, kGroupEntries at most here.
+// In a one-line table, a well-trained slot keeps its states while a
+// thousand new contexts come and go as runs: a slot only becomes a group if
+// worth less than kSlotToGroup times the weakest count.
 void test_a_trained_slot_outlives_new_runs() {
     RunTable table(RunTable::kMinBytes);
     CHECK(table.line_count() == 1);

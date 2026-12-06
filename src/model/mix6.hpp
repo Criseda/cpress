@@ -1,28 +1,13 @@
-// Mix6: the stage 2 predictor. It predicts each bit six times, from the last
-// one to six bytes, and mixes the six predictions into one.
+// Mix6: codec 2's predictor. It predicts each bit from the last one to six
+// bytes (ContextTable) and mixes the six, with a weight set per previous
+// byte: after a space long contexts know little, inside a word a lot.
 //
-//   order n table   what followed the same last n bytes before (ContextTable)
-//   mixer           how far to trust each order, given the previous byte
+// Memory: set by the level; each table 2^level slots of 32 bytes (order 1
+// capped at 2^14), 192 KiB at level 10 to 640.5 MiB at 22; see
+// memory_bytes().
 //
-// Short contexts have seen a lot and know little; long contexts know a lot
-// when they have been seen at all. Which to believe changes from byte to
-// byte: after a space the long contexts know little, in the middle of a word
-// they know a lot. So the mixer keeps one weight set per value of the
-// previous byte and learns each separately.
-//
-// Memory: set by the level, kMinLevel to kMaxLevel. Each order's table has
-// 2^level slots of 32 bytes, except that no table has more than twice as
-// many slots as it has possible keys, which caps order 1 at 2^14. That is
-// 192 KiB at level 10 and 640.5 MiB at level 22; see memory_bytes(). The
-// mixer adds kWeightSets * kOrders * 4 bytes, 6 KiB.
-//
-// Update rule: every table's counter and the mixer's selected weights learn
-// each bit; see counter.hpp and mixer.hpp.
-//
-// Technique: hashed context orders mixed in the logistic domain are the core
-// of Matt Mahoney's lpaq1. Its contexts hold bit-history states where these
-// hold counters, and it adds a match model and two secondary estimators:
-// the subject of stage 3.
+// Technique: hashed context orders mixed in the logistic domain, the core of
+// Matt Mahoney's lpaq1, with counters in place of its bit-history states.
 #pragma once
 
 #include "model/context_table.hpp"

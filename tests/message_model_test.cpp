@@ -231,12 +231,9 @@ void test_levels_and_memory() {
     CHECK(itch::kSymbols.count == 429);
 }
 
-// The fewest bits a message can take, which bounds how far a payload can
-// expand, and the most, which bounds how much payload one message reads.
-// Counted on the generated stream and on a message of every type with
-// random fields: no message is coded in fewer bits than min_coded_bits()
-// says its type needs, nor in more than a quarter of the decisions the
-// decoder's window keeps room for (codec/messages.hpp).
+// No message is coded in fewer bits than min_coded_bits() says, nor in more
+// than a quarter of the decisions the decoder's window has room for
+// (codec/messages.hpp).
 void test_coded_bits_within_bounds() {
     const auto model = std::make_unique<MessageModel>(MessageModel::kMinLevel);
     NoCoder coder;

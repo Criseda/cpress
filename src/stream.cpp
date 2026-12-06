@@ -59,12 +59,9 @@ private:
     std::ofstream file_;
 };
 
-// Creates a directory beside `output` for the output to be written in
-// until it is complete, and returns its path: `output` with ".cpress-tmp"
-// after it, and a number after that if the name is taken. Creating a
-// directory fails if anything has its name, so the directory is this call's
-// alone: two runs never write to the same temporary file, and nothing that
-// was there is touched.
+// Creates a directory beside `output` to write in until the output is
+// complete: `output` with ".cpress-tmp" and, if taken, a number. Creating
+// it fails if the name exists, so it is this call's alone.
 fs::path create_directory_beside(const fs::path& output) {
     constexpr int kTries = 100;
     for (int i = 0; i < kTries; ++i) {
@@ -82,10 +79,8 @@ fs::path create_directory_beside(const fs::path& output) {
     throw Error("cannot find a free temporary name beside '" + output.string() + "'");
 }
 
-// The file an output is written as until it is complete, in a directory of
-// its own beside the output. Both are removed when it goes out of scope:
-// after a failure the file is still there, and after rename_to() only the
-// empty directory is.
+// The temporary file an output is written as, in its own directory. Both
+// are removed when it goes out of scope.
 class TemporaryOutput {
 public:
     explicit TemporaryOutput(const fs::path& output)

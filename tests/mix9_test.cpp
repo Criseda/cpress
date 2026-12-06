@@ -88,10 +88,8 @@ static_assert(Mix12::kMaxLevel == Mix11::kMaxLevel);
 static_assert(Mix12::memory_bytes(10) == 168'262'820);
 static_assert(Mix12::memory_bytes(25) == 5'679'641'508);
 
-// Mix13, codec 9's model: Mix12 with run tables, each sized on its own,
-// and a final mixer with a weight set per run selection. At level 22 it
-// allocates 1,426.0 MiB; decoding enwik9 at that level peaked at 1,459.6
-// MiB, under lpaq9m's 1,542 MB (1,470.6 MiB), stage 11's target.
+// Mix13, codec 9's model. At level 22 it allocates 1,426.0 MiB, so decoding
+// enwik9 stays under lpaq9m's 1,542 MB, stage 11's target.
 static_assert(Mix13::kOrderOf == Mix12::kOrderOf);
 static_assert(Mix13::kTables == Mix12::kTables && Mix13::kInputs == Mix12::kInputs);
 static_assert(Mix13::kMaxLevel == 22);
@@ -108,9 +106,8 @@ static_assert(Mix13::table_bytes(0, 22) == (std::uint64_t{1} << 14) * 16);
 static_assert(Mix13::table_bytes(Mix13::kTables - 1, 10) >= model::RunTable::kMinBytes);
 static_assert(Mix13::match_buffer_bits(22) == 24);
 
-// Its level: two bytes of those tables per byte of the word stream. The
-// streams of e30, enwik8 and enwik9 get levels 17, 19 and 22, the levels
-// the design was measured at.
+// Its level: two table bytes per byte of the word stream (e30, enwik8 and
+// enwik9 get 17, 19 and 22).
 static_assert(Mix13::level_for_size(0) == Mix13::kMinLevel);
 static_assert(Mix13::level_for_size(19'145'931) == 17);
 static_assert(Mix13::level_for_size(61'608'160) == 19);

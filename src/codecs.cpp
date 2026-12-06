@@ -8,12 +8,9 @@
 #include "model/mix9.hpp"
 #include "text/word_transform.hpp"
 
-// CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, whose sources are
-// their own: order0.hpp, mix6.hpp, and src/itch/ with codec/messages.hpp
-// and codec/two_way.hpp. Every other codec needs only what codec 9 does. It
-// is for the decompressor sent to the Large Text Compression Benchmark,
-// which counts the size of its zipped source (docs/stages/stage-11.md);
-// every other build has every codec.
+// CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, for the decompressor
+// sent to the Large Text Compression Benchmark, which counts its zipped
+// source. Every other codec needs only what codec 9 does.
 #ifndef CPRESS_TEXT_ONLY
 #include "codec/messages.hpp"
 #include "itch/message_model.hpp"
@@ -50,14 +47,9 @@ void stored_decode(ByteView payload, std::uint64_t original_size, Bytes& output)
     output.insert(output.end(), payload.begin(), payload.end());
 }
 
-// Codecs 2 to 8: models with a memory level. The payload starts with one byte,
-// the level, then what the codec's driver writes. The encoder chooses the level
-// from the input size; the decoder uses whatever level the archive states,
-// so it never needs to know how the encoder chose. That choice is the only
-// difference between the two directions.
-//
-// The functions below are written once for every such model, so the rules
-// for the level byte exist once. `Name` is the codec's name, for messages.
+// Codecs 2 to 8: models with a memory level. The payload starts with the
+// level byte. The encoder chooses it from the input size; the decoder takes
+// whatever the archive states. Written once for every such model.
 
 // The level byte at the head of the payload.
 constexpr std::size_t kLevelBytes = 1;
@@ -76,9 +68,8 @@ concept Levelled = std::constructible_from<Model, int> && requires(std::uint64_t
 template <typename Model>
 concept LevelledModel = model::Predictor<Model> && Levelled<Model>;
 
-// Constructs the model. Its tables are the one allocation sized by a field
-// of the archive (see docs/style.md, Errors), so running out of memory for
-// them is reported as an Error, like any other archive that cannot be read.
+// Constructs the model. Its tables are sized by a field of the archive, so
+// running out of memory is reported as an Error (docs/style.md, Errors).
 template <Levelled Model, const std::string_view& Name>
 Model make_levelled_model(int level) {
     try {
@@ -99,9 +90,8 @@ void levelled_encode(ByteView input, Bytes& output) {
     codec::encode_bitwise(predictor, input, output);
 }
 
-// The level a payload states. It is untrusted: it is checked against the
-// compile-time limits before anything is constructed. Any level within
-// them is accepted, whatever the original size.
+// The level a payload states, untrusted: checked against the model's limits
+// before anything is constructed.
 template <Levelled Model, const std::string_view& Name>
 int level_of(ByteView payload) {
     if (payload.empty()) {
@@ -173,24 +163,14 @@ void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
 }
 #endif
 
-// Codecs 5 to 9: the word transform, then a model on the stream it
-// writes: Mix10, mix9's model with an order-7 table and a level up to 25,
-// for codec 5; Mix10Flag, the same with shortcuts, for codec 6; Mix11,
-// that with byte classes and without order 6, for codec 7; Mix12, that
-// with order 6 and a second layer of mixing, for codec 8; Mix13, that
-// with run tables and a level up to 22, for codec 9. The payload is
-// the model's level for the stream, the stream's size in 8 bytes,
-// little-endian, then the stream as the bitwise driver codes bytes. The
-// level and the size are untrusted, like everything else in it: the level
-// is checked against the model's limits, BitwiseDecoder holds the size to
-// the payload, and text::inverse holds the stream to the original size.
+// Codecs 5 to 9: the word transform, then a model on its stream. The
+// payload is the level, the stream's size (8 bytes), then the coded stream.
+// All untrusted: the level is checked, BitwiseDecoder holds the size to the
+// payload, and text::inverse holds the stream to the original size.
 //
-// Both directions stream, so that neither holds the input, the payload,
-// the stream or the output: only the model. The encoder reads its input
-// three times: to choose the dictionary, to learn the stream's size, which
-// the level and the payload state before the stream, and to code the
-// stream. The decoder reads the payload and decodes the
-// stream a block at a time, into the inverse transform.
+// Both directions stream, holding only the model. The encoder reads its
+// input three times: to choose the dictionary, to measure the stream, and
+// to code it.
 constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
@@ -274,10 +254,9 @@ void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) 
     words_decode_stream<Model, Name>(source, payload.size(), original_size, sink);
 }
 
-// The codec used when none is named: words5, smaller than mix9 by 13% on
-// enwik9 and 3.8% on the Silesia corpus, in at most 1,460 MiB, at about
-// twice mix9's time. Below about 1 MB of text mix9 is smaller, by 5% at
-// 100 KB, but there that is few bytes.
+// The codec used when none is named. words5 beats mix9 by 13% on enwik9 in
+// at most 1,460 MiB, at about twice the time; below about 1 MB of text mix9
+// is smaller, but by few bytes.
 constexpr std::uint8_t kDefaultCodecId = 9;
 
 // New codecs are added here. Ids are part of the file format: never reuse

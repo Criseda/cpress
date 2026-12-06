@@ -1,26 +1,15 @@
-// Counter: one adaptive probability in 16 bits, the cell every context table
-// is made of. It predicts a bit from the bits seen before in the same place.
+// Counter: one adaptive probability in 16 bits, the cell of codec 2's
+// context tables.
 //
-// Layout:
-//   bits 15..3   p13: P(1) out of kP13One (8192)
-//   bits  2..0   n:   how many updates it has had, saturating at kCountLimit
+//   bits 15..3   p13: P(1) out of 8192
+//   bits  2..0   n:   updates seen, saturating at kCountLimit
 //
-// Update rule: the probability moves towards the bit just seen by
-// 1 / (n + 1.5) of the distance. A new counter has no history worth keeping,
-// so its first update covers two thirds of the way; by the time n reaches
-// kCountLimit it moves by less than an eighth and holds an estimate steady
-// against noise. A fixed rate has to choose between the two.
+// Update: p13 moves 1 / (n + 1.5) of the way to the bit, so a new counter
+// learns fast and an old one holds steady. A fresh counter predicts one
+// half, which stretches to 0 and adds nothing to the mix.
 //
-// A counter that has never been updated predicts exactly one half, which
-// stretches to 0: a context with no history adds nothing to the mix.
-//
-// Memory: 2 bytes.
-//
-// Technique: a probability with a count, adjusted by error / (n + 1.5), is
-// the StateMap of Matt Mahoney's lpaq1 (its rate table is 16384 / (2n + 3))
-// and the CM component of ZPAQ (specification, section 3.2). Both keep 22
-// bits of probability and count to 1023; this one is cut down to 16 bits so
-// that sixteen fit in half a cache line.
+// Technique: lpaq1's StateMap and ZPAQ's CM rule, cut to 16 bits so that
+// sixteen fit in half a cache line.
 #pragma once
 
 #include "model/predictor.hpp"
@@ -116,13 +105,8 @@ namespace detail {
 }  // namespace detail
 
 // Bounds on p13, for any sequence of bits: [8, 8184] for a kCountLimit of 7.
-//
-// Proof. Each branch of update() is non-decreasing in p13 (raising p13 by
-// one changes the step by at most one, because every rate is below 1.0), and
-// the rate depends only on how many updates a counter has had. So after k
-// updates no sequence leaves p13 above where k ones leave it, or below where
-// k zeros do; and those two sequences only ever move one way, so they are
-// bounded by where they come to rest.
+// Each update is monotonic in p13, so no sequence goes beyond where all
+// ones or all zeros come to rest.
 inline constexpr std::uint32_t kP13Max = detail::resting_p13(1);
 inline constexpr std::uint32_t kP13Min = detail::resting_p13(0);
 

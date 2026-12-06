@@ -115,12 +115,9 @@ private:
     cpress::ByteView left_;
 };
 
-// The driver reads and writes a block at a time, and the block edges are
-// nowhere in what it writes. With blocks as small as the driver allows,
-// every message of a stream straddles an edge somewhere, the last block is
-// part full, and the source gives short counts; the payload is the one made
-// with a single block, and it decodes to the stream at every block size,
-// read in blocks of that size from a source that gives short counts too.
+// Block edges are nowhere in what the driver writes: with the smallest
+// blocks and short reads, the payload equals the one-block payload and
+// decodes at every block size.
 void test_block_edges_change_nothing() {
     constexpr int kLevel = itch::MessageModel::kMinLevel;
     cpress::Bytes stream = itch_sample({.messages = 1'500, .seed = 0xED6E});
@@ -263,13 +260,10 @@ void test_crc32_in_pieces() {
     CHECK(crc == expected);
 }
 
-// The bitwise driver takes its input and gives its output a block at a
-// time, and the block edges are nowhere in the payload: coded in blocks of
-// a few bytes, with an empty block among them, the payload is the one
-// coded whole, and read back a few bytes at a time, from a payload read in
-// blocks as small and given in short counts, it decodes to the input.
-// Mix10Flag both flags and prefetches, which pairs each byte with the next
-// across an edge.
+// The same for the bitwise driver: blocks of a few bytes, one empty, give
+// the payload coded whole, and it decodes read back in small short blocks.
+// Mix10Flag flags and prefetches, pairing each byte with the next across
+// an edge.
 void test_bitwise_block_edges_change_nothing() {
     using Model = model::Mix10Flag;
     const cpress::Bytes data = sample_text(3'000);

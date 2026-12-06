@@ -1,23 +1,13 @@
 // CRC-32: the checksum an archive keeps of its original data, so that
-// decompress() can tell when what it decoded is not what was compressed.
+// decompress() can tell when it decoded something else.
 //
-// How it works. Read the data as one long binary number and divide it by a
-// fixed 33-bit number, the polynomial; the 32-bit remainder is the CRC. The
-// division is long division in which subtraction is XOR, so nothing ever
-// carries. Each step looks at the lowest bit of the remainder: if it is 1,
-// the polynomial is XORed in; either way the remainder shifts right by one.
-// This is the reflected form, which takes each byte from its lowest bit up,
-// so the remainder shifts right rather than left and the polynomial is
-// written with its bits reversed.
+// The data, read as a binary number, is divided by a 33-bit polynomial with
+// XOR for subtraction; the remainder is the CRC. This is the reflected form
+// (lowest bit first), a byte at a time through a table built at compile
+// time.
 //
-// Eight steps depend only on the byte they consume and the remainder's low
-// byte, so they are done once for all 256 values when this compiles, and the
-// running code does one table lookup per byte instead of eight steps.
-//
-// Technique: this is the CRC-32 of zip, gzip, PNG and Ethernet (IEEE 802.3),
-// with the byte-at-a-time table of Sarwate, "Computation of cyclic
-// redundancy checks via table look-up", Communications of the ACM 31(8),
-// 1988.
+// Technique: the CRC-32 of zip, gzip and Ethernet (IEEE 802.3), with
+// Sarwate's table lookup (Communications of the ACM 31(8), 1988).
 #include "cpress/cpress.hpp"
 
 #include <array>
