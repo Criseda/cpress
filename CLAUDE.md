@@ -78,6 +78,8 @@ build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
   more: sizes once per change to the predictions, baselines once per file
   and tool version, speeds on a quiet machine and a slice. See Measurement in `docs/style.md`.
 - README and `cpress.hpp` updated if the format or roadmap changed.
+- The pull request's Output and Speed lines (its template) filled in, so
+  a skipped checksum run or timing is visible.
 
 ## Working style
 

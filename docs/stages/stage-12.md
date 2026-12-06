@@ -76,7 +76,7 @@ read, and not just long, is 12a's to say.
 
 | | Approach | For | Against |
 |---|---|---|---|
-| A | **Freeze the old models as code.** Codec 9 gets a class of its own with no flags; the flagged template moves to `src/model/frozen/` for codecs 3 and 5 to 8, with one deliberate edit: `Runs` and the code only it reaches removed | Codec 9 reads straight through; the frozen code is never read to learn the design; their template only loses code that was already compiled out, so their machine code should not move (the disassembly check confirms it) | The orchestration of predict and update, a few hundred lines, exists twice in the repository |
+| A | **Freeze the old models as code.** Codec 9 gets a class of its own with no flags; the flagged template moves to `src/model/frozen/` for codecs 3 and 5 to 8, its class body untouched, `Runs` included | Codec 9 reads straight through; the frozen code is never read to learn the design; codecs 3 and 5 to 8 compile from the same class body, so their machine code should not move | The orchestration of predict and update, a few hundred lines, exists twice in the repository |
 | B | **Compose the model from parts** chosen per codec (inputs, mixing, refinement) | One copy | Template machinery in place of flags; harder to read, and each policy boundary is a new chance for the compiler to lay code out differently |
 | C | **Leave the code, document it better** | No risk | The structure is the problem; comments cannot fix it |
 
@@ -104,15 +104,22 @@ shared: a fix to one lands once.
 ```
 src/model/word_hash.hpp          the word hashing, out of mix9.hpp; shared
 src/model/words5_model.hpp       Words5Model: codec 9's model, no flags
-src/model/frozen/context_mix.hpp ContextMix without Runs: codecs 3, 5 to 8
+src/model/frozen/context_mix.hpp ContextMix as it was: codecs 3, 5 to 8
 ```
 
-- The frozen file arrives in two commits, so review can see the one
-  edit: first `mix9.hpp` moved as it is (git shows a pure rename), then
-  `Runs` removed with the code only it reaches. That edit is deliberate,
-  and the only one: nothing else in the frozen file changes. The
-  disassembly check then shows codecs 3 and 5 to 8 unchanged; the one
-  risk is layout, since a zero-length `std::array` member goes with it.
+- **The class body of `ContextMix` does not change, `Runs` and all.**
+  Removing `Runs` would remove `run_selections_`, a zero-length
+  `std::array` that still takes space (a byte under GCC, an element
+  under MSVC), and move every member after it. Their offsets are in the
+  instructions, so codecs 3 and 5 to 8 would need timing on both
+  compilers, for a tidier file nobody reads. The header says `Runs` is
+  unused there and stays so that nothing moves.
+- The frozen file arrives in two commits, so review can see the edits:
+  first `mix9.hpp` moved as it is (git shows a pure rename), then the
+  edits outside the class body, and only these: the header; the word
+  hashing replaced by an include of `word_hash.hpp`; the `Mix13` alias
+  removed; the other aliases renamed. None can change generated code;
+  the disassembly check confirms it.
 
 - `Words5Model` keeps `Mix13`'s members in the same order, with the same
   types, the same inlining attributes and the same function boundaries,
@@ -120,7 +127,8 @@ src/model/frozen/context_mix.hpp ContextMix without Runs: codecs 3, 5 to 8
   it predicts from, `predict()`, `update()`, the lookahead, then sizes and
   data.
 - The frozen file opens by saying it is frozen, which codecs it serves,
-  and that `words5_model.hpp` is the model to read.
+  that `Runs` is unused there and why it stays, and that
+  `words5_model.hpp` is the model to read.
 - The aliases take the codecs' names: `frozen::Mix9Model`, `WordsModel`,
   `Words2Model`, `Words3Model`, `Words4Model`.
 - `mix9_test.cpp`'s tests of `Mix13` move to a `words5_model_test.cpp`;
@@ -132,14 +140,17 @@ src/model/frozen/context_mix.hpp ContextMix without Runs: codecs 3, 5 to 8
   stability in `docs/style.md`).
 
 **12c. The benchmark's build, codec 9 only.** The define that trims the
-build keeps codecs 0 and 9 and is renamed for what it builds
-(`CPRESS_WORDS5_ONLY`; `CPRESS_TEXT_ONLY` would no longer be true). The
+build keeps codecs 0 and 9 and is renamed for what it is for,
+`CPRESS_LTCB_BUILD`: `CPRESS_TEXT_ONLY` would no longer be true, and a
+codec's name would change at every new codec. The
 zip leaves out `frozen/`, and every header codec 9 does not include. CI
 builds it on one compiler so it cannot rot. Measured: the zip's size, a
 GCC build from the zip restoring `enwik9` exactly.
 
 **12d. The findings the owner picked in 12a,** each under the same
-rules: same bytes, same speed.
+rules: same bytes, same speed. The list is fixed when 12a ends. Anything
+found later, and any pick not done when the rest of the stage is,
+becomes an issue for a later stage; the tag does not wait for it.
 
 **12e. The write-up: "How `words5` works".** One section describing codec
 9 as it is, part by part, in the order the code runs, with each part's
@@ -170,7 +181,9 @@ Every pull request of the stage, before review:
 3. **The usual:** no warnings on MSVC and GCC or Clang, clang-format, CI
    green, clang-tidy at the end of the stage.
 
-The last timing of the stage, on a quiet machine, gives the README its
+The stage closes with a quiet-machine timing of every text codec against
+`6cf50f7`, even if every pull request showed identical code: identical
+code can still sit at a different alignment. It also gives the README its
 `enwik9` speeds and the benchmark email its times.
 
 ## Files
@@ -180,7 +193,7 @@ docs/stages/stage-12.md          this brief
 docs/checksums.md                the output baseline (step 0)
 src/model/word_hash.hpp          new; from mix9.hpp
 src/model/words5_model.hpp       new; codec 9's model
-src/model/frozen/context_mix.hpp mix9.hpp, less Runs, moved
+src/model/frozen/context_mix.hpp mix9.hpp moved; class body unchanged
 src/model/mix9.hpp               removed
 src/codecs.cpp                   codec 9 on Words5Model; the renamed define
 tests/words5_model_test.cpp      new; from mix9_test.cpp
@@ -198,11 +211,16 @@ docs/write-up.md                 "How words5 works"
 - [ ] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
       no larger than 88,865 bytes, size recorded; `enwik9` restored
       exactly from a GCC build of it.
-- [ ] 12d: the picked findings done, under the same rules.
+- [ ] 12d: the picked findings done, or moved to issues.
 - [ ] 12e: "How `words5` works" in the write-up, linked from the code.
-- [ ] The exit sentence, checked by a review of `words5_model.hpp` alone.
+- [ ] The exit sentence, by the fresh-reader test: a new session is
+      given `words5_model.hpp` and the headers it includes, nothing
+      else, and asked how codec 9 predicts a bit and learns from it.
+      The stage is not done if its answer names another codec or gets
+      anything wrong against "How `words5` works". The owner reads the
+      file too.
 - [ ] A quiet-machine timing of every text codec against `6cf50f7`,
       MSVC and GCC, each way: none more than 1% slower by Same speed's
-      rounds.
+      rounds. Never skipped, whatever the disassembly showed.
 - [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated; tag
       `v1.6`.

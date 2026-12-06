@@ -59,7 +59,9 @@ bits, not `p`.
 - **No cleverness without a reason.** Write the obvious form; if a
   measurement demands a trick, a comment names it and says why.
 - **Nothing dead.** No commented-out code, unused parameters or stale
-  `TODO`s. Git remembers.
+  `TODO`s. Git remembers. Frozen code (`src/model/frozen/`) is the
+  exception: it keeps what it was frozen with, so its layout and machine
+  code do not move.
 - **The newest model reads on its own.** A reader learns the current
   codec without meeting the history of the ones before it. A flag that
   switches an older codec's behaviour inside a shared model is a sign to
@@ -150,8 +152,13 @@ proves it in one of two ways:
 1. **The same machine code.** Disassemble the hot paths before and after
    (each codec's coding loops and anything they call that is not
    inlined), with addresses and symbol names masked, under MSVC and GCC.
-   Code identical under both compilers is the same speed, and nothing
-   more is needed. Identical under one compiler only proves that one.
+   Code identical under both compilers is the same speed, but for
+   alignment: identical code can sit at a different address, and loop
+   alignment alone can move a timing by a few percent. So a pull request
+   with identical code needs nothing more, and every stage that changed
+   such code closes with a quiet-machine timing of every codec it
+   touched, against the stage's start. Identical under one compiler
+   only proves that one.
 2. **A timing,** wherever the code differs. `cpress-bench` on a quiet
    machine, on the 30 MB slice, interleaved with the commit before, the
    fastest of three runs each way, for each codec whose code differs and
