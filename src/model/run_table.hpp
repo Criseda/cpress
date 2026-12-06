@@ -214,6 +214,7 @@ public:
         const Found found = find(location);
         if (found.slot_ways != 0) {
             selected_ = (location.line * kWays) + first_set(found.slot_ways);
+            pending_count_ = 0;  // for run_count()
             return;
         }
         if (found.entries == 0) {
@@ -224,7 +225,7 @@ public:
         }
         const std::size_t entry =
             (location.line * kWays * kGroupEntries) + first_set(found.entries);
-        select_run(entry, location.entry_check, first_nibble);
+        select_run(entry, first_nibble);
     }
 
     // The line a select(key) would search.
@@ -254,8 +255,14 @@ public:
     // How often the run selected has been seen before: 0 if a slot is
     // selected, or a run new to the table. Its path is the nodes whose
     // state is not 0.
+    //
+    // pending_count_ alone, for speed: select() sets it to 0 when it
+    // selects a slot, so it need not ask whether a run is selected, a
+    // branch the processor mispredicted. The plain form:
+    // pending_ != Pending::None ? pending_count_ : 0.
     [[nodiscard]] std::uint32_t run_count() const noexcept {
-        return pending_ != Pending::None ? pending_count_ : 0;
+        assert(pending_ != Pending::None || pending_count_ == 0);
+        return pending_count_;
     }
 
     // For tests.
@@ -303,6 +310,8 @@ private:
         std::uint32_t value = 0;
         std::uint32_t count = 0;
         bool byte_run = false;
+
+        friend bool operator==(const Run&, const Run&) = default;
     };
 
     // What the selected scratch slot stands for, until settle().
@@ -431,9 +440,18 @@ private:
         slot[kKeysAt + (2 * k)] = static_cast<std::uint8_t>(key);
         slot[kKeysAt + (2 * k) + 1] = static_cast<std::uint8_t>(key >> 8);
         slot[kValuesAt + k] = static_cast<std::uint8_t>(run.value);
-        const std::uint32_t shift = kCountBits * static_cast<std::uint32_t>(k);
+        put_count(index, run.count);
+    }
+
+    // Sets an entry's count and nothing else: whether it is live is in its
+    // key, so a count that is 0 or stops being 0 needs put_entry().
+    void put_count(std::size_t index, std::uint32_t count) noexcept {
+        assert(count <= kRunCap);
+        const std::size_t way = index / kGroupEntries;
+        const std::uint32_t shift = kCountBits * static_cast<std::uint32_t>(index % kGroupEntries);
         const std::uint32_t counts =
-            (group_counts(way) & ~(kCountMask << shift)) | (run.count << shift);
+            (group_counts(way) & ~(kCountMask << shift)) | (count << shift);
+        Slot& slot = slots_[way];
         slot[kCountsAt] = static_cast<std::uint8_t>(counts);
         slot[kCountsAt + 1] = static_cast<std::uint8_t>(counts >> 8);
         slot[kCountsAt + 2] = static_cast<std::uint8_t>(counts >> 16);
@@ -441,13 +459,13 @@ private:
 
     // ---- Choosing a run, and settling it. ----
 
-    // Selects the run in `entry`, whose check is `check`, for a nibble that
-    // is a byte's first if `first_nibble`.
-    void select_run(std::size_t entry, std::uint32_t check, bool first_nibble) noexcept {
+    // Selects the run in `entry` for a nibble that is a byte's first if
+    // `first_nibble`.
+    void select_run(std::size_t entry, bool first_nibble) noexcept {
         const Run run = get_entry(entry);
         const bool byte_run = first_nibble && run.byte_run;
+        pending_run_ = run;
         pending_entry_ = entry;
-        pending_check_ = check;
         pending_count_ = run.count;
         pending_nibble_ = byte_run ? (run.value >> 4) : (run.value & 0xF);
         pending_ = byte_run ? Pending::ByteFirst : Pending::Nibble;
@@ -458,8 +476,8 @@ private:
     // speed: select_run() would read back what was just written. Nothing
     // has been seen, so every state is 0.
     void select_new_run(std::size_t entry, std::uint32_t check, bool first_nibble) noexcept {
+        pending_run_ = {.check = check, .byte_run = first_nibble};
         pending_entry_ = entry;
-        pending_check_ = check;
         pending_count_ = 0;
         pending_nibble_ = 0;
         pending_ = first_nibble ? Pending::ByteFirst : Pending::Nibble;
@@ -467,11 +485,12 @@ private:
     }
 
     // The second nibble of a byte run whose first nibble kept to its path:
-    // the same entry, its low nibble.
+    // the same entry, its low nibble. Settling the first nibble wrote
+    // nothing, so the entry is as the first select() read it.
     void select_second_nibble_of_byte_run() noexcept {
-        const Run run = get_entry(pending_entry_);
-        pending_count_ = run.count;
-        pending_nibble_ = run.value & 0xF;
+        assert(get_entry(pending_entry_) == pending_run_);
+        pending_count_ = pending_run_.count;
+        pending_nibble_ = pending_run_.value & 0xF;
         pending_ = Pending::ByteSecond;
         unpack(pending_nibble_, pending_count_);
     }
@@ -492,11 +511,21 @@ private:
 
     // The nibble a new run's scratch slot was coded with: from state 0,
     // each node on its path has seen one bit, and no other node has.
+    //
+    // Plainly, at each node, node * 2 + (ones(slot[node]) != 0). For speed,
+    // the node's state is compared with the state one 1 makes instead: a
+    // node has seen one bit at most, so it has seen a 1 exactly when it is
+    // in that state, and the four steps, each waiting on the one before, no
+    // longer wait on a table of counts as well.
     [[nodiscard]] std::uint32_t coded_nibble() const noexcept {
+        constexpr std::uint8_t kAfterZero = kRunStates.state[1][0];
+        constexpr std::uint8_t kAfterOne = kRunStates.state[1][1];
+        static_assert(ones(0) == 0 && ones(kAfterZero) == 0 && ones(kAfterOne) != 0);
         const Slot& slot = slots_[scratch()];
         std::uint32_t node = 1;
         for (int depth = 0; depth < 4; ++depth) {
-            node = (node * 2) + (ones(slot[node]) != 0 ? 1U : 0U);
+            assert(slot[node] == 0 || slot[node] == kAfterZero || slot[node] == kAfterOne);
+            node = (node * 2) + (slot[node] == kAfterOne ? 1U : 0U);
         }
         return node - kNibbleDone;
     }
@@ -516,19 +545,20 @@ private:
         return same != 0;
     }
 
-    // Ends the nibble the scratch slot stood for, if it stood for one. If
-    // its entry was taken meanwhile, by a key of the same line, what it
-    // learned is lost.
+    // Ends the nibble the scratch slot stood for, if it stood for one.
+    // Between a select() and the next, nothing writes the table but
+    // update(), to the scratch slot, so the run's entry is as select() read
+    // it, and is not read again.
     void settle() noexcept {
         const Pending pending = pending_;
         pending_ = Pending::None;
         if (pending == Pending::None) return;
-        const Run run = get_entry(pending_entry_);
-        if (run.check != pending_check_) return;
+        const Run& run = pending_run_;
+        assert(get_entry(pending_entry_) == run);
         if (pending_count_ == 0) {
             settle_new(pending);
         } else if (kept_path(pending_nibble_, pending_count_)) {
-            settle_kept(pending, run);
+            settle_kept(pending);
         } else {
             promote(pending, run);
         }
@@ -543,13 +573,14 @@ private:
                 byte_continues_ = true;
                 return;
             case Pending::ByteSecond:
-                put_entry(pending_entry_, {.check = pending_check_,
+                put_entry(pending_entry_, {.check = pending_run_.check,
                                            .value = (first_nibble_ << 4) | coded,
                                            .count = 1,
                                            .byte_run = true});
                 return;
             case Pending::Nibble:
-                put_entry(pending_entry_, {.check = pending_check_, .value = coded, .count = 1});
+                put_entry(pending_entry_,
+                          {.check = pending_run_.check, .value = coded, .count = 1});
                 return;
             case Pending::None:
                 return;
@@ -557,15 +588,16 @@ private:
     }
 
     // A run seen again, on its path: its count goes up, once per byte for a
-    // byte run.
-    void settle_kept(Pending pending, Run run) noexcept {
+    // byte run. Only the count changes, and it was not 0, so only the count
+    // is written, for speed: put_entry() would write the same key and value
+    // again.
+    void settle_kept(Pending pending) noexcept {
         if (pending == Pending::ByteFirst) {
             first_nibble_ = pending_nibble_;
             byte_continues_ = true;
             return;
         }
-        run.count = std::min(pending_count_ + 1, kRunCap);
-        put_entry(pending_entry_, run);
+        put_count(pending_entry_, std::min(pending_count_ + 1, kRunCap));
     }
 
     // A run that left its path: the nibble that left gets a slot, holding
@@ -583,7 +615,7 @@ private:
                                  run.value & 0xF, pending_count_);
                 return;
             case Pending::ByteSecond:
-                put_entry(pending_entry_, {.check = pending_check_,
+                put_entry(pending_entry_, {.check = pending_run_.check,
                                            .value = first_nibble_,
                                            .count = std::min(pending_count_ + 1, kRunCap)});
                 store_scratch(key_);
@@ -721,8 +753,8 @@ private:
 
     // The run the scratch slot stands for, until settle().
     Pending pending_ = Pending::None;
+    Run pending_run_;  // its entry, as select() read or wrote it
     std::size_t pending_entry_ = 0;
-    std::uint32_t pending_check_ = 0;
     std::uint32_t pending_count_ = 0;     // the times its nibble was seen before
     std::uint32_t pending_nibble_ = 0;    // the nibble its path is
     bool byte_continues_ = false;         // a byte run's first nibble settled, its second is next
