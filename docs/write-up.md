@@ -466,7 +466,15 @@ one at a time. So cpress is still built for any processor of its kind.
 One piece of the rewrite was kept. The clamp that holds each weight
 within ±8 now returns its result rather than a reference to it, and
 MSVC compiles that to fewer instructions: codec 9 runs about 3% faster.
-The counts are in the appendix (stage 11).
+
+Looking for those waits found two more in the code as it stood, both
+under MSVC. The mixer keeps its inputs for the update, and it copied
+them in wide pieces just after the model had written them one by one; it
+now copies them one by one. And the function that works out the
+tables' keys stayed a call, which wrote the keys out and had them read
+straight back in wider pieces; it is now always inlined. Without those
+waits codec 8 runs 4 to 6% faster under MSVC, and GCC's code is no
+slower. The counts are in the appendix (stage 11).
 
 ## 5. Understanding the data
 
@@ -968,8 +976,10 @@ The classical design is finished. What the stages measured and left:
   9% faster with the same archives (appendix, stage 11); most of what is
   left is its run tables (#39) and its mixers. Vectorised by the
   compilers, the mixers ran fewer instructions but took longer (#38,
-  section 4). The decoder still waits for
-  memory. Given the true bytes to fetch ahead with, as the encoder has,
+  section 4); two reads of the kind that made them slower, found in the
+  code as it stood, were fixed instead, 4 to 6% for codec 8 under MSVC.
+  The decoder still waits for memory. Given the true bytes to fetch ahead
+  with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
   nibble's buckets alone were about half of that: issue #19 is a table
   laid out so that both nibbles are found from one address. Then threads:
@@ -1808,6 +1818,51 @@ as above, every archive identical:
 
 `words5` compresses `enwik9` 2.3% faster and decompresses it 2.9%
 faster, in the same 1,459.7 MiB.
+
+**Two failed store forwards in the code as it stood.** The counters
+also showed blocked loads in `bc54237` outside the copies, and two
+places held most of them, both in MSVC's code:
+- `Mixer::mix` kept its inputs for the update with `st_ = st`, which
+  MSVC compiled to 16-byte loads of inputs the model had just stored 4
+  bytes at a time. It now copies them one at a time in the loop that
+  reads them.
+- `table_keys`, which works out the history tables' keys, stayed a call.
+  It stored the keys 8 bytes at a time, and the prefetches and the
+  lookahead that called it loaded them back 16 bytes at a time. The
+  samples counted these blocks under `RunTable::locate`. It is now
+  always inlined.
+
+Counted as before, `words5` compressing and decompressing the 4 MB
+slice, with the clamp by value in every build:
+
+| Counted | Clamp by value | Inputs copied one at a time | Keys inlined | Both |
+|---|---|---|---|---|
+| Instructions | 116.2 G | 112.6 G | 115.3 G | 111.8 G |
+| Cycles | 42.8 to 43.6 G | 41.5 G | 42.2 to 42.5 G | 41.1 to 41.3 G |
+| Loads blocked, store forwarding failed | 323 M | 228 M | 197 M | 98 M |
+
+What blocks are left are spread out, 11 M or fewer in any one function.
+Timed on 6 December on the same terms as above, the clamp by value
+(`93ac01f`) interleaved with both changes, every archive identical:
+
+| Codec | File | `93ac01f`, ns/B | Both, ns/B |
+|---|---|---|---|
+| `mix6` | 30 MB slice | 333.4 / 350.8 | 321.5 / 350.6 |
+| `mix9` | 30 MB slice | 416.7 / 517.3 | 410.5 / 509.8 |
+| `words` | 30 MB slice | 356.0 / 434.7 | 353.6 / 434.6 |
+| `words2` | 30 MB slice | 331.9 / 412.4 | 330.4 / 410.0 |
+| `words3` | 30 MB slice | 383.1 / 454.4 | 361.2 / 437.6 |
+| `words4` | 30 MB slice | 620.5 / 721.5 | 585.0 / 692.4 |
+| `words5` | 30 MB slice | 882.7 / 946.5 | 858.8 / 929.0 |
+| `itch` | ITCH slice | 131.3 / 149.9 | 130.1 / 148.0 |
+| `words5` | `enwik9` | 706.6 / 768.1 | 684.8 / 753.7 |
+
+`words4` compresses 5.7% faster and decompresses 4.0% faster, `words3`
+5.7% and 3.7%, and `words5` on `enwik9` 3.1% and 1.9%, in the same
+1,459.7 MiB. GCC, interleaved the same way under WSL 2, the fastest of
+three on the 30 MB slice and on the first 100 MB of the ITCH slice: every
+text codec within about 3% either way, the noise of these runs, and
+`itch` 3.9% faster compressing and 5.0% decompressing.
 
 ## References
 

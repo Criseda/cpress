@@ -132,6 +132,7 @@
 // APMs. The component files say what each takes from it.
 #pragma once
 
+#include "model/always_inline.hpp"
 #include "model/apm.hpp"
 #include "model/byte_classes.hpp"
 #include "model/context_table.hpp"
@@ -432,8 +433,16 @@ public:
 
     // The key of every history table in `context`, for the nibble `marker`
     // names: the orders, word and bigram, and with classes the class tables.
-    [[nodiscard]] static constexpr std::array<std::uint64_t, kTables> table_keys(
-        const ByteContext& context, std::uint32_t marker) noexcept {
+    //
+    // Always inlined, for speed; plain `static constexpr` is the same
+    // function. MSVC kept it a call, which wrote the keys out eight bytes at
+    // a time, and its callers read them straight back sixteen bytes at a
+    // time: a read that spans two writes still on their way to the cache
+    // waits for both (a failed store forward). Inlined, codec 9 on 4 MB of
+    // enwik8 under MSVC had 39% fewer blocked reads and ran in 2% fewer
+    // cycles (VTune); GCC's code was no slower.
+    [[nodiscard]] CPRESS_ALWAYS_INLINE static constexpr std::array<std::uint64_t, kTables>
+    table_keys(const ByteContext& context, std::uint32_t marker) noexcept {
         std::array<std::uint64_t, kTables> keys{};
         for (std::size_t i = 0; i < kOrderTables; ++i) {
             keys[i] = context_key(context.history, kOrderOf[i], marker);
