@@ -99,6 +99,42 @@ shared: a fix to one lands once.
   long, and list each finding here with a proposed fix. The owner picks
   which are in scope; the rest are recorded and left.
 
+### 12a as done
+
+**The disassembly baseline.** `bench/same_code.py` dumps object files
+(MSVC by `dumpbin`, GCC by `objdump`) one normalised listing per
+function, and compares two dumps, with renames for types that changed
+name. The build uses no link-time optimisation, so each object file holds
+its functions' final code. Checked both ways before use:
+
+- Two builds of `e7ce226` in different directories: identical, 5,178
+  functions under MSVC 19.51 and 388 under GCC 13.3 (GCC inlines more).
+- One 4-byte member added to `ContextMix` before `marker_`: 79 functions
+  differ under MSVC and 80 under GCC, every text codec's coding loop
+  among them. A layout change shows.
+
+The baselines, of `cpress_core` at `e7ce226` built as CMake's Release
+(`-O3` under GCC): `msvc-e7ce226.dis` and `gcc-base.dis` beside the
+other measurements (`H:/cpress-corpus/stage12`).
+
+**The audit.** Read: every file under `src/` and `include/`, the bench,
+the fuzz target and the tests' structure. Found, with the fix proposed
+and its risk to speed:
+
+| | Finding | Proposed fix | Hot code | Owner's pick |
+|---|---|---|---|---|
+| F1 | `mix9.hpp`: one model, seven flags (above) | 12b | changes; same code expected | 12b |
+| F2 | `codecs.cpp` does three jobs, the registry, each family's payload framing (level byte; ITCH; word stream) and ITCH's eviction counter, with four `#ifndef` blocks threaded through them. One comment is stale: "Codecs 2 to 8: models with a memory level" (4 and 9 are too) | The registry stays in `codecs.cpp`; the level-byte framing and the word-stream framing each move to a header of their own under `src/codec/`; ITCH's framing and counter to `src/itch/`, built only in the full build, so the registry needs one conditional, around its entries | framing runs once per file; the coding loops are their own functions | **12d** |
+| F3 | `order0.hpp` and `mix6.hpp`, codecs 1 and 2's models, sit among the components in `src/model/`, as `mix9.hpp` does | Move both to `src/model/frozen/` as they are, with the frozen header. `src/model/` then holds the components and the newest model only | none; names only | **12d** |
+| F4 | `Mixer<kInputs, true>` and `BasicFlagModel<kClasses>`: a bare `bool` says nothing at the call site. A decaying rate is a property of the component, not a codec's history, so it stays an option | A named option, `Rate::Decaying` and `Rate::Fixed`, in place of the `bool` | none; names only | **12d** |
+| F5 | `run_table.hpp` opens with four 16-bit-lane helpers, a separate idea, before RunTable | Move them to `src/model/lanes.hpp` with their `static_assert`s | none | left: small gain |
+| F6 | `src/codec/` (drivers), `src/coder/` (the arithmetic coder) and `src/codecs.cpp` (the registry): three near-identical names | Rename the directories | none; every include moves | left: the churn is larger than the gain |
+
+Read and left as they are: `bitwise.hpp` (its `if constexpr` asks what
+a predictor can do, which is a driver's job), `word_transform.cpp`,
+`run_table.hpp` beyond F5 (long because the idea is, not because of its
+structure), the ITCH model, the CLI and the bench.
+
 **12b. Codec 9 on its own** (approach A):
 
 ```
@@ -204,8 +240,8 @@ docs/write-up.md                 "How words5 works"
 
 ## Exit criteria
 
-- [ ] 12a: baseline recorded; audit findings listed here, the owner's
-      picks marked.
+- [x] 12a: baseline recorded; audit findings listed here, the owner's
+      picks marked: F2, F3 and F4 (6 December).
 - [ ] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
       archive unchanged; the same speed shown for every text codec.
 - [ ] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
