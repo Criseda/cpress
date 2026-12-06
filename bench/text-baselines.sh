@@ -48,8 +48,8 @@ restored copy. xz at these options needs about 11 GiB of memory, and
 mcm at -x11 about 6 GB. On enwik8, at --repeat 3, the first eight
 programs took 25 minutes.
 
-cpress's own rows come from cpress-bench --cpu N --repeat K FILE, in the
-same sitting.
+cpress's own rows come from cpress-bench --codec NAME --cpu N --repeat K
+FILE, in the same sitting.
 EOF
 }
 

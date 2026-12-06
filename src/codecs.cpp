@@ -274,8 +274,11 @@ void words_decode(ByteView payload, std::uint64_t original_size, Bytes& output) 
     words_decode_stream<Model, Name>(source, payload.size(), original_size, sink);
 }
 
-// The codec used when none is named.
-constexpr std::uint8_t kDefaultCodecId = 3;
+// The codec used when none is named: words5, smaller than mix9 by 13% on
+// enwik9 and 3.8% on the Silesia corpus, in at most 1,460 MiB, at about
+// twice mix9's time. Below about 1 MB of text mix9 is smaller, by 5% at
+// 100 KB, but there that is few bytes.
+constexpr std::uint8_t kDefaultCodecId = 9;
 
 // New codecs are added here. Ids are part of the file format: never reuse
 // or renumber one once an archive using it could exist.

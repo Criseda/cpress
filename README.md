@@ -119,15 +119,15 @@ once shipped its output never changes.
 | `stored` | No compression | |
 | `order0` | The arithmetic coder and an order-0 model | 1 |
 | `mix6` | Six hashed context models, orders 1 to 6, combined by a logistic mixer | 2 |
-| `mix9`, the default | A bit history in each context, a match model, two word contexts, and two adaptive probability maps refining the mix; made faster in stage 4 without changing a byte of its output | 3, 4 |
+| `mix9` | A bit history in each context, a match model, two word contexts, and two adaptive probability maps refining the mix; made faster in stage 4 without changing a byte of its output | 3, 4 |
 | `itch` | The messages of a NASDAQ TotalView-ITCH 5.0 feed, coded against the orders they describe, with the same coder and mixer | 5 |
 | `words` | Text with its frequent words replaced by codes from a dictionary of the input's own words, then `mix9`'s model with an order-7 table and four times the memory | 7 |
 | `words2` | `words` with shortcuts: a byte the match model is sure of is coded as one decision, and the APMs and the mixer skip bits the model is already sure of | 8 |
 | `words3` | `words2` with byte classes: two contexts of the classes of recent bytes, mixer weights chosen per bit by them, and no order-6 table | 9 |
 | `words4` | `words3` with order 6 again and a second layer: two more mixers with weights chosen other ways, a mixer of the three, and a third APM. The smallest for text | 10 |
-| `words5` | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs | 11 |
+| `words5`, the default | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs | 11 |
 
-Every codec but `mix9` is asked for by name: `--codec words2`.
+Every codec but `words5` is asked for by name: `--codec words2`.
 
 ## Build
 
