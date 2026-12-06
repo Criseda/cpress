@@ -148,13 +148,20 @@ public:
         // in magnitude, so three of them can already pass 2^31.
         std::int64_t dot = 0;
         const Weights& weights = rows_[selected_].weights;
+        // The inputs are kept for update() one at a time in this loop, for
+        // speed; `st_ = st;` after it is the plain form. The caller has just
+        // written `st` four bytes at a time, and MSVC copied the array whole,
+        // sixteen bytes at a time: a read that spans several writes still on
+        // their way to the cache waits for all of them (a failed store
+        // forward). Codec 9 on 4 MB of enwik8 under MSVC then ran 3% fewer
+        // instructions in 3% fewer cycles (VTune); GCC's code was no slower.
         for (std::size_t i = 0; i < Inputs; ++i) {
             assert(st[i] >= -kStretchMax && st[i] <= kStretchMax);
             dot += std::int64_t{weights[i]} * st[i];
+            st_[i] = st[i];
         }
         const std::int64_t mixed =
             std::clamp<std::int64_t>(dot >> kWeightBits, -kStretchMax, kStretchMax);
-        st_ = st;
         p12_ = squash(static_cast<std::int32_t>(mixed));
         return p12_;
     }
@@ -174,7 +181,7 @@ public:
                 // < 2^23, so the rounded step is at most 2^10, and a weight
                 // is at most kWeightLimit = 2^19 before the step is added.
                 const std::int32_t step = ((st_[i] * error) + kLearningRounding) >> kLearningShift;
-                row.weights[i] = std::clamp(row.weights[i] + step, -kWeightLimit, kWeightLimit);
+                row.weights[i] = clamp_weight(row.weights[i] + step);
             }
         }
     }
@@ -222,8 +229,18 @@ private:
         for (std::size_t i = 0; i < Inputs; ++i) {
             const std::int32_t step =
                 ((st_[i] * scaled_error) + kDecayingRounding) >> kDecayingShift;
-            row.weights[i] = std::clamp(row.weights[i] + step, -kWeightLimit, kWeightLimit);
+            row.weights[i] = clamp_weight(row.weights[i] + step);
         }
+    }
+
+    // std::clamp(weight, -kWeightLimit, kWeightLimit), for speed: std::clamp
+    // returns a reference, and MSVC 19.51 then compiles the update loops to
+    // slower code. Codec 9 ran about 3% faster both ways with this; GCC's
+    // code ran no faster or slower.
+    [[nodiscard]] static constexpr std::int32_t clamp_weight(std::int32_t weight) noexcept {
+        if (weight < -kWeightLimit) return -kWeightLimit;
+        if (weight > kWeightLimit) return kWeightLimit;
+        return weight;
     }
 
     static constexpr int kDecayingShift = kLearningShift + kRateBits;
