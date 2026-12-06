@@ -980,11 +980,12 @@ The classical design is finished. What the stages measured and left:
   history tables, the state maps and the two APMs take most of it, and
   fetching the second APM's next curve early makes compressing 3 to 6%
   faster without changing a byte (#15). After `v1.5` codec 9 became 8 to
-  9% faster with the same archives (appendix, stage 11); most of what is
-  left is its run tables (#39) and its mixers. Vectorised by the
-  compilers, the mixers ran fewer instructions but took longer (#38,
-  section 4); two reads of the kind that made them slower, found in the
-  code as it stood, were fixed instead, 4 to 6% for codec 8 under MSVC.
+  9% faster with the same archives (appendix, stage 11), and its run
+  tables another 2 to 4% (#39); what is left of their cost needs a new
+  codec to change. Vectorised by the compilers, the mixers ran fewer
+  instructions but took longer (#38, section 4); two reads of the kind
+  that made them slower, found in the code as it stood, were fixed
+  instead, 4 to 6% for codec 8 under MSVC.
   The decoder still waits for memory. Given the true bytes to fetch ahead
   with, as the encoder has,
   `words2` decompressed the 30 MB slice 17% faster, and the second
@@ -1884,6 +1885,38 @@ within what sittings on different days differ by.
 The README's speeds on `enwik9` are from the same night, MSVC 19.51,
 one run each at `5f01627`: `words4` 495.8 / 581.7 ns/B (544.9 / 620.8
 at stage 10), `words5` the 684.8 / 753.7 above, the same archives.
+
+**The run tables again (#39).** After `2958c32` the run tables were
+still about a third of codec 9's cycles under MSVC, spread over the
+search of a line, its address and the reading and writing of entries.
+Three changes keep the same archives:
+- settling a run uses the entry `select()` read, since nothing but the
+  scratch slot is written between one `select()` and the next, and a run
+  seen again writes only its count;
+- `run_count()` has no branch: `select()` sets the count to 0 when it
+  selects a slot;
+- `coded_nibble()` compares each node with the state one 1 makes, where
+  it looked up the node's count of 1s.
+
+Codec 9 decoding the 4 MB slice ran 2.0% fewer instructions under GCC
+(callgrind, 45.35 G to 44.44 G); under MSVC 1.6% fewer, with 3.5% fewer
+mispredicted branches (VTune). On 6 December, `cpress-bench --codec
+words5 --cpu 2` on the 30 MB slice, `main` at `26565f4` interleaved with
+the change, the fastest of three, every archive identical:
+
+| Build | `26565f4`, ns/B | The change, ns/B |
+|---|---|---|
+| MSVC 19.51 | 850.1 / 921.8 | 825.5 / 899.6 |
+| GCC 13.3, under WSL 2 | 778.1 / 860.3 | 748.7 / 842.7 |
+
+That is 2.4 to 3.8% each way. Tried and not kept: the search gathering
+its matches without a multiply per way, fewer instructions in the search
+but more in all once GCC stopped inlining `select()`; `select()` always
+inlined, more again; and the weakest entry chosen without branches,
+fewer mispredicted branches but about 2% more instructions under MSVC.
+What remains is spread thin, and the larger changes, both nibbles from
+one address (#19) or a different layout of a group, move entries or
+keys, and so would change codec 9's archives: they need a new codec.
 
 ### After `v1.5`: the Silesia corpus
 
