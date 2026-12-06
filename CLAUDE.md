@@ -24,7 +24,8 @@ the current stage before implementing anything. Both are binding.
 
 Stages 0 to 11 are done, and 1 to 11 are tagged (`v0.1` to `v0.5`, then
 `v1.0` to `v1.5`); codecs 1 to 9 are frozen.
-Update this line and the README roadmap when a stage is tagged.
+Update this line, the README roadmap and the version in `CMakeLists.txt`
+when a stage is tagged.
 Stage targets are sizes on `corpus/enwik8` (100 MB), stage 5's on an ITCH
 day file (8.25 GB) and stages 7 to 11's on `enwik9` (1 GB); see
 `corpus/README.md`.

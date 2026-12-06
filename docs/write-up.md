@@ -968,6 +968,14 @@ The classical design is finished. What the stages measured and left:
   archive, were measured after `v1.5` and are close to noise: every
   context tried, the order's age among them, was worth 0.6% of their
   bits, a third of a percent of the archive (appendix, stage 5).
+- **For other kinds of data,** nothing in cpress was designed, and the
+  Silesia corpus, twelve files of text, programs, databases and images,
+  shows how far the text codecs carry: `words4` is the smallest cpress
+  codec on all twelve, 40,681,546 bytes in all, 15% under 7-Zip's PPMd
+  and 16% under `xz -9e`. Two files are lost to them, a star catalogue of
+  fixed-size binary records by 1.0% to `xz` and an x86 program by 4.2% to
+  PPMd: a model of records and a transform of jump addresses are what
+  cpress lacks there (appendix, the Silesia corpus).
 - **For speed,** the arithmetic itself, which stage 7 profiled: the
   history tables, the state maps and the two APMs take most of it, and
   fetching the second APM's next curve early makes compressing 3 to 6%
@@ -1876,6 +1884,49 @@ within what sittings on different days differ by.
 The README's speeds on `enwik9` are from the same night, MSVC 19.51,
 one run each at `5f01627`: `words4` 495.8 / 581.7 ns/B (544.9 / 620.8
 at stage 10), `words5` the 684.8 / 753.7 above, the same archives.
+
+### After `v1.5`: the Silesia corpus
+
+Every file before this was text or ITCH. The Silesia corpus (Sebastian
+Deorowicz, 2003) is twelve files of other kinds: English and Polish text,
+a dictionary, XML, source code, a chemical database, executables, a
+database of records, a star catalogue and two medical images. Sizes only,
+`cpress-bench` on Windows 11, MSVC 19.51, 4 December 2026, every round
+trip checked; codecs 1 to 9 are frozen, so any build since `v1.5` makes
+the same bytes. The others under WSL 2: XZ Utils 5.4.5, zstd 1.5.5 with
+`--ultra -22`, and 7-Zip 23.01's PPMd at order 8 with 1 GB, as 7z
+archives. In bold, the smallest of each row.
+
+| File | Bytes | `mix9` | `words2` | `words4` | `words5` | PPMd | `xz -9e` | `zstd -22` |
+|---|---|---|---|---|---|---|---|---|
+| `dickens` | 10,192,446 | 2,176,727 | 2,136,012 | **2,071,772** | 2,108,131 | 2,272,532 | 2,831,212 | 2,849,388 |
+| `mozilla` | 51,220,480 | 13,586,409 | 13,629,249 | **12,753,560** | 12,942,870 | 15,976,609 | 13,376,240 | 14,967,875 |
+| `mr` | 9,970,564 | 2,217,867 | 2,227,948 | **2,169,628** | 2,172,902 | 2,311,248 | 2,751,892 | 3,105,773 |
+| `nci` | 33,553,445 | 1,520,942 | 1,467,082 | **1,325,351** | 1,359,990 | 2,191,135 | 1,449,272 | 1,615,446 |
+| `ooffice` | 6,152,192 | 2,262,236 | 2,291,719 | 2,185,464 | 2,229,920 | **2,096,638** | 2,427,224 | 2,598,838 |
+| `osdb` | 10,085,684 | 2,361,752 | 2,379,767 | **2,241,003** | 2,256,705 | 2,374,616 | 2,844,556 | 3,098,446 |
+| `reymont` | 6,627,202 | 1,007,123 | 1,000,888 | **943,411** | 953,387 | 1,071,826 | 1,315,592 | 1,347,616 |
+| `samba` | 21,606,400 | 3,176,325 | 3,200,719 | **3,036,595** | 3,101,118 | 3,985,791 | 3,739,524 | 3,877,354 |
+| `sao` | 7,251,944 | 4,471,224 | 4,535,215 | 4,470,896 | 4,495,247 | 4,774,495 | **4,425,664** | 5,000,515 |
+| `webster` | 41,458,703 | 5,995,804 | 5,867,271 | **5,484,464** | 5,564,084 | 6,396,393 | 8,368,672 | 8,458,306 |
+| `x-ray` | 8,474,240 | 3,739,536 | 3,764,188 | **3,689,721** | 3,716,114 | 3,850,924 | 4,491,264 | 5,155,752 |
+| `xml` | 5,345,280 | 341,114 | 329,692 | **309,681** | 327,807 | 436,490 | 434,892 | 453,217 |
+| In all | 211,938,580 | 42,857,059 | 42,829,750 | **40,681,546** | 41,228,275 | 47,738,697 | 48,456,004 | 52,528,526 |
+
+`words4` is cpress's smallest on every file. `words5` is 1.3% larger in
+all, in 184 to 344 MiB at its peak against `words4`'s 5,433, and `mix9`
+and `words2` 5.3%. The word codecs lose little on files that are not
+text: on the executables, the images and the records, `words4` is 0.0
+to 6.1% under `mix9`.
+
+Two files go to programs of another kind. `sao` is a catalogue of
+fixed-size binary records, which `xz` makes 1.0% smaller: what predicts
+a byte there is the same byte one record back, and no cpress model looks
+there. `ooffice` is x86 code, which PPMd makes 4.2% smaller: the larger
+PAQ-family programs rewrite a call's relative address as an absolute one
+before modelling, so that calls to one function look alike, and cpress
+does not. Neither is planned: cpress's two targets are text and market
+data.
 
 ## References
 
