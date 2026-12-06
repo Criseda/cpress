@@ -2,8 +2,8 @@
 # source "here": one sitting, 17 November 2026, 22:32 to 23:07 UTC; Intel
 # i9-12900K, Ubuntu 24.04 under WSL 2; every program alone on logical
 # processor 2, the fastest of three runs each way, every round trip checked.
-# cpress is cpress-bench --cpu 2 --repeat 3 at d396ace, GCC 13.3; the others
-# are bench/text-baselines.sh at the versions and options given.
+# The others are bench/text-baselines.sh at the versions and options
+# given; cpress's codecs are from a later sitting, below.
 # source "ltcb": the Large Text Compression Benchmark, updated 17 November
 # 2026, https://mattmahoney.net/dc/text.html. Its enwik8 size; its times are
 # on enwik9, on the machines its notes name, and are not comparable with
@@ -12,21 +12,18 @@
 # ns/byte) and is left out of the figure, where it would quadruple the range.
 # mcm is from stage 7's sitting, on 18 November 2026, the same machine and
 # the same way: mcm 0.83 at 02b4e7d, built by its make.sh, by
-# bench/text-baselines.sh --mcm (at f7a2e75). words and words2, codecs 5
-# and 6, are from stage 8's, on 19 November 2026, the same way: by
-# cpress-bench --codec words --cpu 2 --repeat 3 and --codec words2 at
-# 6f3e520, GCC 13.3. words3, codec 7, is from stage 9's, on 27 November
-# 2026, the same way, at a71d73c; words4, codec 8, from stage 10's, on 28
-# November, at 0bcbe83; words5, codec 9, from stage 11's, on 4 December,
-# at b6b6f15.
+# bench/text-baselines.sh --mcm (at f7a2e75). cpress's codecs are from
+# one sitting on 6 December 2026, 03:31 to 04:08 UTC, the same machine and
+# the same way: cpress-bench --cpu 2 --repeat 3 at 5f01627, GCC 13.3. Until
+# then each stage's sitting had timed its own codec at its own commit.
 label,cpress,source,version,options,bytes,compress_ns_per_byte,decompress_ns_per_byte
-mix6,yes,here,cpress d396ace,--codec mix6,22527170,356.3,392.6
-mix9,yes,here,cpress d396ace,--codec mix9,19687838,454.9,575.7
-words,yes,here,cpress 6f3e520,--codec words,18846644,374.1,475.9
-words2,yes,here,cpress 6f3e520,--codec words2,18838765,337.2,457.9
-words3,yes,here,cpress a71d73c,--codec words3,18033918,385.9,516.7
-words4,yes,here,cpress 0bcbe83,--codec words4,17880631,644.2,826.2
-words5,yes,here,cpress b6b6f15,--codec words5,18239580,877.2,968.9
+mix6,yes,here,cpress 5f01627,--codec mix6,22527170,362.6,368.6
+mix9,yes,here,cpress 5f01627,--codec mix9,19687838,410.4,528.6
+words,yes,here,cpress 5f01627,--codec words,18846644,365.5,457.1
+words2,yes,here,cpress 5f01627,--codec words2,18838765,342.4,446.9
+words3,yes,here,cpress 5f01627,--codec words3,18033918,397.7,505.1
+words4,yes,here,cpress 5f01627,--codec words4,17880631,624.4,794.3
+words5,yes,here,cpress 5f01627,--codec words5,18239580,737.8,822.6
 gzip,no,here,gzip 1.12,-9,36445247,42.1,4.7
 bzip2,no,here,bzip2 1.0.8,-9,29008758,45.4,23.4
 zstd,no,here,zstd 1.5.5,--ultra -22,25333695,702.1,1.6

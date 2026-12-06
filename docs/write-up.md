@@ -730,13 +730,12 @@ here are in nanoseconds per byte of input, **ns/B**: 300 ns/B is about
 people use, measured on one machine, each alone on one pinned processor,
 the fastest of three runs each way, every round trip checked. A codec
 that another of cpress's beats on size and both speeds, `mix9` and
-`words` (both beaten by `words2`), is in the table but not the figure.
-The appendix has the commands: stage 6's
-[sitting](#stage-6-the-text-compressors-on-enwik8), stage 7's for
-[mcm](#stage-7-mcm-083-on-this-machine), and stage 8's for
-[`words` and `words2`](#stage-8-codec-6-words2), stage 9's for
-[`words3`](#stage-9-codec-7-words3) and stage 10's for
-[`words4`](#stage-10-codec-8-words4).
+`words` (both beaten by `words2`) and `words5` (by `words4`), is in the
+table but not the figure. The appendix has the commands: stage 6's
+[sitting](#stage-6-the-text-compressors-on-enwik8) for the others,
+stage 7's for [mcm](#stage-7-mcm-083-on-this-machine), and stage 11's
+for [cpress's codecs](#stage-11-codec-9-words5), timed together on 6
+December 2026.
 The three hollow points are among the strongest programs the Large Text
 Compression Benchmark lists a size of `enwik8` for [[2]](#references), too
 slow to run here: their sizes are exact, their times the benchmark's,
@@ -752,17 +751,17 @@ measured on other machines.
 | cmix v21 † | 14,623,723 | 622,949 | 638,442 |
 | nncp v3.2 † | 14,915,298 | 241,871 | 238,670 |
 | paq8px_v206fix1 † | 15,849,084 | 291,916 | 294,847 |
-| **cpress `words4`** | **17,880,631** | **644.2** | **826.2** |
-| **cpress `words3`** | **18,033,918** | **385.9** | **516.7** |
+| **cpress `words4`** | **17,880,631** | **624.4** | **794.3** |
+| **cpress `words3`** | **18,033,918** | **397.7** | **505.1** |
 | mcm 0.83, `-x11` | 18,234,412 | 377.1 | 373.4 |
-| **cpress `words5`** | **18,239,580** | **877.2** | **968.9** |
-| **cpress `words2`** | **18,838,765** | **337.2** | **457.9** |
-| **cpress `words`** | **18,846,644** | **374.1** | **475.9** |
-| **cpress `mix9`** | **19,687,838** | **454.9** | **575.7** |
+| **cpress `words5`** | **18,239,580** | **737.8** | **822.6** |
+| **cpress `words2`** | **18,838,765** | **342.4** | **446.9** |
+| **cpress `words`** | **18,846,644** | **365.5** | **457.1** |
+| **cpress `mix9`** | **19,687,838** | **410.4** | **528.6** |
 | lpaq1, option 9 | 19,755,948 | 684.0 | 725.3 |
 | bsc 3.4.0 | 20,803,016 | 50.4 | 36.5 |
 | 7-Zip 23.01, PPMd | 21,060,855 | 199.2 | 196.7 |
-| **cpress `mix6`** | **22,527,170** | **356.3** | **392.6** |
+| **cpress `mix6`** | **22,527,170** | **362.6** | **368.6** |
 | xz 5.4.5, `-9e` and a 1 GiB dictionary | 24,703,772 | 747.8 | 8.6 |
 | zstd 1.5.5, `--ultra -22` | 25,333,695 | 702.1 | 1.6 |
 | brotli 1.1.0, `-q 11 -w 24` | 25,742,001 | 1,504.0 | 2.0 |
@@ -775,23 +774,23 @@ What the figure says:
 
 - **`words4` is the smallest program measured here, then `words3` and
   mcm 0.83.** `words4` is 1.9% smaller than mcm and takes 1.7 times as
-  long compressing and 2.2 times decompressing; `words3`, 1.1% smaller,
+  long compressing and 2.1 times decompressing; `words3`, 1.1% smaller,
   about as long compressing and 1.4 times decompressing. Both are context
   mixers, and both build a dictionary of words from their input
   (section 6).
 - **`mix9` is faster than lpaq1,** the program its design follows, on this
-  machine: it takes a third less time compressing and a fifth less
+  machine: it takes two fifths less time compressing and a quarter less
   decompressing. That is
   stage 4's work. Before it, at `v0.3`, `mix9` ran at 696 and 727 ns a
   byte on this machine (appendix, stage 4), almost exactly lpaq1's speed.
-- **The programs most people use decompress 70 to 360 times faster.**
+- **The programs most people use decompress 60 to 330 times faster.**
   gzip, zstd, xz and brotli rebuild a file by copying strings they have
   already written, which costs a few nanoseconds a byte; a context mixer
   has to predict every bit again. They pay for it in size: 25 to 36 MB.
 - **bsc** is the strongest trade on the chart: 20.8 MB at 37 to 50 ns a
   byte, by sorting the file so that bytes in similar contexts sit together
   (the Burrows–Wheeler transform) and coding the result. `words2` is 9%
-  smaller, at 7 to 13 times the time.
+  smaller, at 7 to 12 times the time.
 - **The top of the benchmark** is 16% to 22% smaller than `words2`, at
   500 to 1,800 times the time, on machines that are not this one. paq8px
   and cmix mix far more models than cpress, cmix with neural networks
@@ -857,8 +856,8 @@ slots only when it branches. A run predicts exactly what its slots
 would have, and on `enwik8`, at equal memory, runs were worth about a
 doubling of the tables. The final mixer also chooses its weights by
 which order's run the byte is still on. `words5` makes `enwik9`
-**143,931,048 bytes, 1.151 bits a byte**, at 725 ns a byte compressing
-and 789 decompressing (813 and 867 at `v1.5`, the same archive), and
+**143,931,048 bytes, 1.151 bits a byte**, at 685 ns a byte compressing
+and 754 decompressing (813 and 867 at `v1.5`, the same archive), and
 peaks at 1,460 MiB (1,531 MB)
 decompressing it. With its decompressor's source zipped, for text only,
 the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
@@ -1863,6 +1862,20 @@ Timed on 6 December on the same terms as above, the clamp by value
 three on the 30 MB slice and on the first 100 MB of the ITCH slice: every
 text codec within about 3% either way, the noise of these runs, and
 `itch` 3.9% faster compressing and 5.0% decompressing.
+
+**`enwik8` again, every codec at one commit.** Section 7's figure had
+each of cpress's codecs timed by its own stage, at its own commit. On 6
+December, after the changes above, all seven were timed in one sitting
+the way stage 6's was: `cpress-bench --codec <codec> --cpu 2 --repeat 3
+corpus/enwik8`, GCC 13.3 under WSL 2, at `5f01627`, every archive the
+size it was. The numbers are section 7's table. `words5` moved most,
+from 877.2 / 968.9 ns/B to 737.8 / 822.6, the run tables' work above;
+`mix9` went from 454.9 / 575.7 to 410.4 / 528.6. `mix6`, `words2` and
+`words3` compressed 1.5 to 3% slower than in their own stages' sittings,
+within what sittings on different days differ by.
+The README's speeds on `enwik9` are from the same night, MSVC 19.51,
+one run each at `5f01627`: `words4` 495.8 / 581.7 ns/B (544.9 / 620.8
+at stage 10), `words5` the 684.8 / 753.7 above, the same archives.
 
 ## References
 
