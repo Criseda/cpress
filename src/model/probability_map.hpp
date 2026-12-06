@@ -1,27 +1,16 @@
-// ProbabilityMap: a table of adaptive probabilities indexed by a small
-// context. It predicts a bit from the bits seen before in the same context.
+// ProbabilityMap: adaptive probabilities indexed by a small context. As a
+// state map, the context is a bit-history state and the map learns what it
+// predicts in its table; in the match model, the match length and the
+// expected bit.
 //
-// Stage 3 uses it twice. Beside each history table it is a state map: the
-// context is a bit-history state, and the map learns what that state
-// predicts in that table. In the match model the context is the match
-// length and the bit the match expects.
+// Entry: bits 31..10 p22, P(1) out of 2^22; bits 9..0 n, the updates seen,
+// saturating at kMapCountLimit.
 //
-// Entry layout:
-//   bits 31..10   p22: P(1) out of kP22One (2^22)
-//   bits  9..0    n:   updates seen, saturating at kMapCountLimit
-//
-// Update rule: p22 moves towards the bit just seen by 1 / (n + 1.5) of the
-// distance, the Counter's rule (counter.hpp) with room to keep learning: 22
-// bits of probability where the counter has 13, and a count to 1023 where
-// it has 7. A state map entry is shared by every context of its table that
-// is in that state, so it sees millions of updates and can afford a slow
-// final rate.
+// Update: p22 moves 1 / (n + 1.5) of the way to the bit.
 //
 // Memory: 4 bytes per context.
 //
-// Technique: a 22-bit probability and a 10-bit count in 32 bits, with
-// rate 1 / (n + 1.5) and a limit of 1023, is the StateMap of Matt Mahoney's
-// lpaq1 (2007), where it also maps bit-history states to probabilities.
+// Technique: the StateMap of Matt Mahoney's lpaq1 (2007).
 #pragma once
 
 #include "model/always_inline.hpp"
@@ -69,9 +58,8 @@ public:
         return contexts * sizeof(std::uint32_t);
     }
 
-    // Allocates one entry per value of `initial_p22`, each starting at that
-    // p22, in (0, kP22One), with count 0. Throws std::bad_alloc if there is
-    // no memory.
+    // Allocates one entry per value of `initial_p22`, at that p22 with count
+    // 0. Throws std::bad_alloc if there is no memory.
     explicit ProbabilityMap(std::span<const std::uint32_t> initial_p22)
         : entries_(initial_p22.begin(), initial_p22.end()) {
         assert(!entries_.empty());
@@ -82,14 +70,8 @@ public:
     }
 
     // P(next bit = 1) in `context`, as a p12 in [kProbMin, kProbMax].
-    // Remembers the context for update().
-    //
-    // The clamp is needed. Each update keeps (2n + 1) / (2n + 3) of the
-    // distance to the bit, so k zeros from a fresh entry divide p22 by
-    // about 2k + 1, and p22 can come to rest below 2^10, which would shift
-    // to a p12 of 0. From one half, kMapCountLimit zeros reach about 1,024.
-    // Once the count is saturated the rate is 63 / 65536, and an entry
-    // below 1,041 no longer moves down at all.
+    // Remembers the context for update(). The clamp is needed: a run of
+    // zeros can leave p22 below 2^10, a p12 of 0.
     [[nodiscard]] std::uint32_t p12(std::size_t context) noexcept {
         assert(context < entries_.size());
         context_ = context;
@@ -97,16 +79,12 @@ public:
         return std::clamp(p12, kProbMin, kProbMax);
     }
 
-    // Learns `bit` at the context of the last p12().
-    //
-    // Always inlined, for speed: a model updates every map every bit, and
-    // GCC and MSVC both kept this a call. Inlined, codec 9 decoded 4 MB of
-    // enwik8 in 5.5% fewer instructions (GCC, callgrind).
+    // Learns `bit` at the context of the last p12(). Always inlined, for
+    // speed: it runs for every map every bit, and compilers kept it a call.
     CPRESS_ALWAYS_INLINE void update(int bit) noexcept {
         assert(bit == 0 || bit == 1);
-        // 64 bits: the products are below kP22One * 2^kMapRateBits = 2^38.
-        // A step is less than the distance it covers, because every rate is
-        // below 2^16, so p22 stays in (0, kP22One).
+        // 64 bits: products are below 2^38. A step is less than the distance,
+        // so p22 stays in (0, kP22One).
         const std::uint32_t n = count(context_);
         const std::uint64_t rate16 = detail::kMapRate16[n];
         std::uint64_t p22 = this->p22(context_);

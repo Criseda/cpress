@@ -543,22 +543,10 @@ void check_mutations(const cpress::Codec& codec, const cpress::Bytes& data, int 
     CHECK(rejected > count / 2);
 }
 
-// 10,000 mutations of one archive for each of the bitwise codecs.
-//
-// The text is short because every mutation costs a decode of it, and a
-// decode through mix6 costs many times one through order0. Through mix9 the
-// larger cost is building the model, 4.3 MiB at its smallest, which no
-// length of text changes. The length does not change what the test proves:
-// every kind of mutation still lands on the header and on a payload that
-// takes the decoder through whole bytes.
-//
-// Codec 4 gets fewer, of another input. Its smallest model is 12.3 MiB, so
-// a decode costs several times one of mix9's whatever it decodes: with
-// MSVC its 1,500 take 2.7 seconds, against 4.0 for mix9's 10,000. Its input
-// is messages, with a few bytes that are not, so that a damaged payload
-// takes the decoder through the fields of a message, the order table and
-// the escape. A hundred messages make an archive of 608 bytes, so every
-// byte of it is still hit more than once.
+// 10,000 mutations of one archive for each bitwise codec, on a short text:
+// every mutation costs a decode, and the length changes nothing the test
+// proves. Codec 4 gets 1,500, of messages with a few stray bytes, since its
+// smallest model is larger; its 608-byte archive is still hit all over.
 void test_mutations() {
     constexpr int kMutations = 10'000;
     constexpr int kMessageMutations = 1'500;
@@ -743,11 +731,9 @@ double archive_size(std::string_view codec_name, const cpress::Bytes& data) {
     return static_cast<double>(cpress::compress(data, *codec).size());
 }
 
-// order0 must actually compress. An order-0 model sees only byte frequencies,
-// not repetition, so the target is the byte-histogram entropy (55% of the
-// repetitive-text sample, not less) plus what adapting costs: under 3% on
-// this sample with the adaptation shift of 5. Random data cannot be
-// compressed at all, so it grows by about 1.2% (2.5% with a shift of 4).
+// order0 must actually compress: close to the byte-histogram entropy (55%
+// of the repetitive sample) plus under 3% for adapting. Random data grows by
+// about 1.2%.
 void test_order0_compresses(const std::vector<Sample>& inputs) {
     const cpress::Bytes& text = sample_named(inputs, "repetitive text").data;
     const double text_archive = archive_size("order0", text);
@@ -760,12 +746,9 @@ void test_order0_compresses(const std::vector<Sample>& inputs) {
     CHECK(random_archive < 1.015 * static_cast<double>(random.size()));
 }
 
-// mix6 must compress far better. Its long contexts see the repetition order0
-// cannot: once the 45-byte sentence has gone by a few times every bit is
-// predicted with near certainty, and the rest of the sample's 90,000 bytes
-// costs almost nothing. Random data still cannot be compressed, but six
-// models that know nothing agree on one half, so it grows by about 0.3%, a
-// quarter of what adaptation noise costs order0.
+// mix6 must compress far better: its long contexts see the repetition.
+// Random data grows by about 0.3%, as six models that know nothing agree
+// on one half.
 void test_mix6_compresses(const std::vector<Sample>& inputs) {
     const cpress::Bytes& text = sample_named(inputs, "repetitive text").data;
     CHECK(archive_size("mix6", text) < 0.005 * static_cast<double>(text.size()));
@@ -776,12 +759,9 @@ void test_mix6_compresses(const std::vector<Sample>& inputs) {
     CHECK(random_archive < 1.005 * static_cast<double>(random.size()));
 }
 
-// mix9 must do at least as well. On the repetitive text the match model
-// locks on once the sentence has gone by once and the contexts agree with
-// it: the archive is 116 bytes, against mix6's 121, so 0.2% (180 bytes)
-// leaves a margin of half again. On random data the APMs learn that the mix
-// knows nothing and pull it back towards one half: the archive grows by
-// 0.12%, against mix6's 0.29%, and the bound is half of mix6's.
+// mix9 must do at least as well: 116 bytes against mix6's 121 on the
+// repetitive text, so 0.2% leaves a margin. On random data the APMs pull
+// the mix back to one half, so the bound is half of mix6's.
 void test_mix9_compresses(const std::vector<Sample>& inputs) {
     const cpress::Bytes& text = sample_named(inputs, "repetitive text").data;
     CHECK(archive_size("mix9", text) < 0.002 * static_cast<double>(text.size()));
@@ -792,16 +772,9 @@ void test_mix9_compresses(const std::vector<Sample>& inputs) {
     CHECK(random_archive < 1.0025 * static_cast<double>(random.size()));
 }
 
-// itch must compress market data far better than the text model does, which
-// is the reason it exists. The generated messages are harder than a real
-// day, since their prices, sizes and gaps are drawn at random, and the gap
-// is narrower than on a day: the archive is 71,443 bytes against mix9's
-// 156,913, so 46% of it, and the bound is 55%.
-//
-// What is not a message goes through the escape, a byte at a time with the
-// four bytes before it as contexts. That is enough to see the repetition in
-// the text, and random data grows by 0.11%, the type byte that says "not a
-// message" having cost next to nothing.
+// itch must compress market data far better than the text model: 46% of
+// mix9's archive on generated messages (harder than a real day), bound 55%.
+// Non-messages go through the escape; random data grows by 0.11%.
 void test_itch_compresses(const std::vector<Sample>& inputs) {
     const cpress::Bytes& messages = sample_named(inputs, "itch messages").data;
     CHECK(archive_size("itch", messages) < 0.55 * archive_size("mix9", messages));

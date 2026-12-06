@@ -1,51 +1,26 @@
-// MatchModel: predicts that the data repeats. It finds the most recent place
-// where the last kMinLength bytes occurred before, and bets that the byte
-// which followed them then follows them now.
+// MatchModel: predicts that the data repeats. It finds the last place the
+// last kMinLength bytes occurred and bets the byte that followed then
+// follows now. Context tables stop at a few bytes; a match can run for
+// thousands, and the longer it runs the more it is believed.
 //
-// Long repeats are common in real data: a template, a quoted line, a
-// boilerplate sentence. The context tables stop at six bytes; a match can be
-// thousands long, and the longer it has run the more it deserves belief.
+// State: a ring of the last 2^buffer_bits bytes, a hash table of positions
+// keyed by the last kMinLength bytes, and the current match. The caller
+// passes in the partial byte (predict()) and the history (push_byte()).
 //
-// State: the most recent 2^buffer_bits bytes, in a ring; a hash table of
-// 2^hash_bits positions, keyed by the last kMinLength bytes; and the current
-// match, a pointer to the byte it predicts and how many bytes it has agreed.
-// The caller keeps the position within the byte and the recent bytes, and
-// passes them in: predict() takes the partial byte, push_byte() the history.
+// At a byte boundary a running match that was right grows by one; with none
+// running, the hash table proposes a position, verified backwards against
+// the buffer. Per bit, a running match predicts its byte's next bit, through
+// a map learned per length class; a wrong bit ends it. With no match the
+// input is 0, which the mixer ignores.
 //
-// At each byte boundary:
-//   - a running match that predicted the byte right grows by one;
-//   - if none is running, the hash table gives the position after the last
-//     occurrence of the last kMinLength bytes. Going back from there and
-//     from here, the bytes that agree are counted; kMinLength or more start
-//     a match;
-//   - the hash table learns the current position.
+// Stale or aliased positions cost compression, never safety: every read is
+// masked into the ring and every candidate verified.
 //
-// Per bit, while a match runs: the expected bit is the next bit of the byte
-// it points to, and the prediction is a probability learned for each length
-// class and expected bit (ProbabilityMap), stretched. A bit that disagrees
-// ends the match, and nothing more is predicted until the next boundary.
-// Otherwise the model says nothing: its input is 0, which a mixer ignores.
+// Memory: 2^buffer_bits + 4 * 2^hash_bits bytes, on large pages where
+// granted, and a small map.
 //
-// Memory: 2^buffer_bits bytes of buffer, 4 * 2^hash_bits bytes of hash
-// table, and 4 * kMapContexts bytes of map. The buffer and the hash table
-// come from TableAllocator, on large pages where the platform grants them.
-//
-// Two things can be known before a byte is coded, for a caller that wants
-// them in the cache early: the hash table entry the byte's push_byte() will
-// read (prefetch_after()), and, while a match runs, a guess at the byte and
-// the one after it (predicted_byte()).
-//
-// Positions are kept modulo 2^32 in the hash table. A stale or aliased
-// position costs compression, never safety: every read goes through the
-// ring's mask, and every candidate is verified against the buffer.
-//
-// Technique: a hash of the last few bytes pointing into a ring buffer,
-// verified by comparing backwards, and a probability learned per match
-// length and expected bit, is the match model of Matt Mahoney's lpaq1
-// (2007). Data Compression Explained, section 4.3.5, describes match models
-// in general. lpaq1 tries two context lengths, caps the length at 62, and
-// adds the last byte to its probability's context; the single length of 7,
-// the cap and the length classes here are this project's own.
+// Technique: lpaq1's match model (Matt Mahoney, 2007); the single length of
+// 7, the length cap and the length classes are this project's own.
 #pragma once
 
 #include "model/context_table.hpp"
@@ -70,9 +45,8 @@ namespace detail {
 // power of two.
 inline constexpr std::uint32_t kExactMatchLengths = 16;
 
-// The class of a match `length` long, for the probability map: the length
-// itself below kExactMatchLengths, then 16 for 16 to 31, 17 for 32 to 63 and
-// so on. Long matches differ little from their neighbours, so they share.
+// The class of a match `length` long: the length itself below
+// kExactMatchLengths, then one class per power of two.
 [[nodiscard]] constexpr std::uint32_t length_class(std::uint32_t length) noexcept {
     if (length < kExactMatchLengths) return length;
     return kExactMatchLengths + static_cast<std::uint32_t>(std::bit_width(length)) -
@@ -106,9 +80,8 @@ public:
                ProbabilityMap::memory_bytes(kMapContexts);
     }
 
-    // Allocates a buffer of 2^buffer_bits bytes and a hash table of
-    // 2^hash_bits positions, all zero. Throws std::bad_alloc if there is no
-    // memory.
+    // Allocates a 2^buffer_bits buffer and a 2^hash_bits hash table, zeroed.
+    // Throws std::bad_alloc if there is no memory.
     MatchModel(int buffer_bits, int hash_bits)
         : buffer_(std::size_t{1} << buffer_bits),
           positions_(std::size_t{1} << hash_bits),
@@ -139,11 +112,9 @@ public:
         if (std::cmp_not_equal(bit, expected_bit_)) length_ = 0;
     }
 
-    // A whole byte is known: the newest byte of `history`, whose low
-    // kMinLength bytes are the most recent, newest lowest. It joins the
-    // buffer; a running match that predicted it grows (every bit agreed, or
-    // update() would have ended it); and if none is running, one is looked
-    // for.
+    // A whole byte is known: the newest byte of `history`. It joins the
+    // buffer; a running match grows (every bit agreed, or it would have
+    // ended); with none running, one is looked for.
     void push_byte(std::uint64_t history) noexcept {
         buffer_[static_cast<std::size_t>(position_ & (buffer_.size() - 1))] =
             static_cast<std::uint8_t>(history & 0xFF);
@@ -179,10 +150,8 @@ public:
         return length_;
     }
 
-    // A guess, while a match runs, at the byte `ahead` bytes on from the one
-    // being coded: the byte that followed last time. Read at a byte
-    // boundary, 0 is the byte about to be coded and 1 the one after it.
-    // Meaningless when length() is 0; harmless to read all the same.
+    // While a match runs, its guess at the byte `ahead` bytes on: 0 is the
+    // byte about to be coded. Meaningless, but harmless, when length() is 0.
     [[nodiscard]] std::uint32_t predicted_byte(std::uint32_t ahead) const noexcept {
         return byte_at(pointer_ + ahead);
     }
@@ -221,14 +190,9 @@ private:
         return buffer_[static_cast<std::size_t>(position & (buffer_.size() - 1))];
     }
 
-    // Starts a match at `candidate`, a position modulo 2^32 where the last
-    // kMinLength bytes may have occurred before, if at least kMinLength bytes
-    // before it agree with the bytes before here.
-    //
-    // Cost: at most kMaxLength comparisons. A lookup happens on any byte
-    // where no match is running, so that is the bound per byte, not per
-    // input; on real data a long agreement starts a long match, and while it
-    // runs there are no lookups.
+    // Starts a match at `candidate` if at least kMinLength bytes before it
+    // agree with the bytes before here. At most kMaxLength comparisons, and
+    // only on bytes where no match runs.
     void find_match(std::uint32_t candidate) noexcept {
         // The bytes the buffer holds, all of them before position_.
         const std::uint64_t held = std::min<std::uint64_t>(position_, buffer_.size());

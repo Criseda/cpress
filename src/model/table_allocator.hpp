@@ -1,31 +1,19 @@
-// TableAllocator: allocates the model's large tables, asking for large pages
-// where the operating system grants them; and TableArray, a fixed-size table
-// whose memory comes from it.
+// TableAllocator: allocates the model's large tables, on large pages where
+// the operating system grants them; and TableArray, a fixed-size table in
+// that memory.
 //
-// Why large pages. A program addresses memory through pages, which the
-// processor maps to where the memory really is with a page table, itself in
-// memory. It caches a few thousand of those mappings. With 4 KiB pages, a
-// model of 1 GiB is 262,144 pages, so a lookup at a random place in a table
-// almost always misses that cache, and the processor walks the page table:
-// more dependent reads from memory before the slot itself can be read. With
-// 2 MiB pages the same model is 512 pages, and the walks mostly hit.
-// Measured on enwik8: 14% faster compressing, 12% decompressing (stage 4's
-// brief).
+// Why large pages: a random lookup in a gigabyte of 4 KiB pages almost
+// always misses the TLB and walks the page table first; with 2 MiB pages
+// the walks mostly hit. About 13% faster on enwik8.
 //
-// Large pages change how an address is translated, never what it holds, so
-// they cannot change a prediction. Failing to get them is never an error:
-// the model is the same, only slower. Running out of memory is still
-// std::bad_alloc.
+// They change translation, never contents, so never a prediction. Not
+// getting them is not an error, only slower.
 //
-// A block of kLargePageBytes or more may be rounded up to a whole number of
-// large pages, where the platform code asks for them; a table still sees
-// the size it asked for, and
-// memory_bytes() still counts that. Every block, of any size, is aligned to
-// kCacheLineBytes at least, so a structure of one cache line laid out at the
-// start of the table never straddles two.
+// Blocks of kLargePageBytes or more may be rounded up to whole large pages;
+// a table still sees, and memory_bytes() still counts, the size it asked
+// for. Every block is aligned to kCacheLineBytes.
 //
-// Where large pages come from is platform code, in src/table_memory.cpp.
-// Nothing else in src/model/ knows the platform.
+// The platform code is in src/table_memory.cpp.
 #pragma once
 
 #include <cassert>
@@ -46,26 +34,22 @@ inline constexpr std::size_t kCacheLineBytes = 64;
 
 namespace detail {
 
-// Returns a block of at least `bytes`, aligned to kCacheLineBytes, on large
-// pages where the platform grants them if `bytes` is kLargePageBytes or
-// more. Its contents are unspecified. Throws std::bad_alloc if there is no
-// memory.
+// A block of at least `bytes`, aligned to kCacheLineBytes, on large pages if
+// granted and `bytes` >= kLargePageBytes. Contents unspecified. Throws
+// std::bad_alloc if there is no memory.
 [[nodiscard]] void* allocate_table(std::size_t bytes);
 
 // Frees a block from allocate_table(`bytes`), with the same `bytes`.
 void deallocate_table(void* block, std::size_t bytes) noexcept;
 
 // For tests: while `refused` is true, allocate_table() asks for no large
-// pages, as if the platform refused them all, and frees what it returns as it
-// frees any other block. Blocks allocated either way may be freed either way.
+// pages. Blocks allocated either way may be freed either way.
 void refuse_large_pages(bool refused) noexcept;
 
 }  // namespace detail
 
-// For the benchmark: the bytes of every block this process has been granted
-// on large pages so far, counted where the platform says so when it grants
-// them. Only Windows does; Linux backs a block with large pages page by
-// page, later, and counts them only in /proc/vmstat, so there this is 0.
+// For the benchmark: bytes granted on large pages so far by this process.
+// Windows only; Linux grants them later, page by page, so there it is 0.
 [[nodiscard]] std::uint64_t large_page_bytes_granted() noexcept;
 
 // Blocks for `count` elements of T, in the shape of a standard allocator's
@@ -87,19 +71,11 @@ public:
     }
 };
 
-// A model table: a fixed number of elements, value-initialised, in memory
-// from TableAllocator.
-//
-// Why not a std::vector with that allocator: a table never grows, and
-// libstdc++ value-initialises a vector with any allocator but std::allocator
-// one call per element. Optimised, that loop becomes one fill; unoptimised,
-// as in the sanitizer build, it made building a level-10 Mix9 take 32 ms
-// instead of 7, and the mutation test, which builds thousands, twice as
-// long. Here the elements are value-initialised in one call, as std::vector
-// with std::allocator does it.
-//
-// A table is neither copied nor moved: a model's tables stay where they were
-// built, so no table is ever left empty by a move with its old size.
+// A model table: a fixed number of value-initialised elements from
+// TableAllocator. Not a std::vector, because libstdc++ initialises a vector
+// with a custom allocator element by element, which was slow in the
+// unoptimised sanitizer build. Neither copied nor moved: tables stay where
+// they were built.
 template <typename T>
 class TableArray {
 public:

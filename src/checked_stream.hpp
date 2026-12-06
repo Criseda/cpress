@@ -28,13 +28,9 @@ namespace cpress::detail {
     return size;
 }
 
-// A file read in order. Sums the CRC-32 of what it has given since it was
-// opened or last rewound, and counts it, since a streamed input is not
-// held.
-//
-// A stream can report a failed read as the end of the file (libc++ does,
-// reading a directory), so a caller that must have read the whole file
-// compares bytes() with the size the file had.
+// A file read in order, summing the CRC-32 and count of what it has given
+// since opened or rewound. A failed read can look like the end of the file
+// (libc++, reading a directory), so callers compare bytes() with the size.
 class FileSource final : public ByteSource {
 public:
     explicit FileSource(const std::filesystem::path& path)

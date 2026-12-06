@@ -1,25 +1,16 @@
-// Residuals: what is coded for a field in place of its value. A field is
-// rarely coded as it is. The model first says what it expects the field to
-// be, and the number coded is how far the field is from that: zero when the
-// model was right, small when it was close.
-//
-// Three kinds, each a pair of functions that are inverses for every value,
-// every expectation and every width of 1 to 8 bytes:
+// Residuals: what is coded for a field in place of its value: its distance
+// from what the model expects, zero when the model was right.
 //
 //   wrapping   u = (value - expected) mod 2^(8 * width)
-//   signed     d = that, read as a two's complement integer of `width` bytes;
-//              u = zigzag(d), which sends 0, -1, 1, -2, ... to 0, 1, 2, 3, ...
-//   stepped    d as for signed; q = floor(d / step) and r = d - q * step,
-//              in [0, step). Coded: zigzag(q), then r.
+//   signed     d = that as a `width`-byte two's complement integer; u = zigzag(d)
+//   stepped    d as for signed; q = floor(d / step), r = d - q * step;
+//              coded: zigzag(q), then r
 //
-// Wrapping is for a value that only grows, or that is expected to be exact.
-// Signed is for one that moves either way. Stepped is for one that moves in
-// steps: order reference numbers by 4, prices by a cent. Its remainder is
-// almost always 0 and costs almost nothing.
-//
-// Nothing here assumes the expectation is good. A wrong one gives a large
-// number, never a wrong value. All arithmetic is unsigned and wraps, so no
-// input, from a file or from a crafted archive, can overflow.
+// Wrapping suits values that grow or should be exact, signed values that
+// move either way, stepped values that move in steps (references by 4,
+// prices by a cent). Each pair of functions are inverses for every value
+// and width of 1 to 8 bytes. All arithmetic is unsigned and wraps, so no
+// input can overflow.
 #pragma once
 
 #include <cassert>
@@ -43,11 +34,8 @@ namespace detail {
     return (d & sign) != 0 ? d | ~mask : d & mask;
 }
 
-// 0, -1, 1, -2, 2, ... to 0, 1, 2, 3, 4, ...; `d` is two's complement in 64
-// bits. And its inverse. Without a branch: d << 1 is 2d, and
-// 0 - (d >> 63) is all ones if d is negative and 0 if not, so a negative d
-// becomes ~(2d), which is -2d - 1. unzigzag() undoes it with bit 0 as the
-// sign.
+// 0, -1, 1, -2, 2, ... to 0, 1, 2, 3, 4, ...; and its inverse. Branch-free:
+// a negative d becomes ~(2d), which is -2d - 1.
 [[nodiscard]] constexpr std::uint64_t zigzag(std::uint64_t d) noexcept {
     return (d << 1) ^ (std::uint64_t{0} - (d >> 63));
 }

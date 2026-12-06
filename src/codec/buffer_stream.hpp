@@ -1,9 +1,6 @@
-// Blocks of bytes on their way between a codec and a ByteSource or a
-// ByteSink: the block size the streaming codecs use, reading a source until
-// a buffer is full or the head of a payload, a buffer as a source, a vector
-// as a sink, and output handed on a block at a time. A codec that
-// streams is run on whole buffers through the first two, by the registry
-// and by tests.
+// Blocks of bytes between a codec and a ByteSource or ByteSink: the
+// streaming block size, filling a buffer from a source, a buffer as a
+// source, a vector as a sink, and output handed on a block at a time.
 #pragma once
 
 #include "cpress/cpress.hpp"

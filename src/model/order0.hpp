@@ -1,19 +1,12 @@
-// Order-0 bit model: predicts each bit from the bits of the current byte seen
-// so far, and nothing else. It learns the byte-value histogram of the input.
+// Order-0 bit model (codec 1): predicts each bit from the bits of the
+// current byte so far, learning the input's byte histogram.
 //
-// Memory: 256 x 16 bits = 512 bytes, eight cache lines; it stays in L1.
+// The context starts at 1 and becomes context * 2 + bit, so it runs 1 to
+// 255 and table_[0] is unused. Each entry is a p16 that moves a fixed
+// fraction towards each bit: p += (target - p) >> kRate. 512 bytes.
 //
-// Context: `context_` starts at 1 and becomes context_ * 2 + bit after each
-// bit, returning to 1 after eight bits. It takes values 1 to 255, so a leading
-// 1 marks how many bits are known and table_[0] is unused.
-//
-// Update rule: each entry is P(1) in 16 bits (`p16`) and moves a fixed
-// fraction of the way towards the bit just seen, an exponentially weighted
-// moving average: p += (target - p) >> kRate.
-//
-// Technique: the context is that of Matt Mahoney's fpaq0, which keeps a pair
-// of bit counts in each one. Keeping a probability instead, and moving it by
-// 1/32 of the error, is Ilia Muraviev's fpaq0p.
+// Technique: fpaq0's context (Matt Mahoney), with fpaq0p's probability and
+// rate (Ilia Muraviev).
 #pragma once
 
 #include "model/predictor.hpp"
@@ -32,11 +25,8 @@ public:
     // its target. Larger is slower to adapt and more precise at rest.
     static constexpr int kRate = 5;
 
-    // Bounds on a table entry. Entries start at kP16Half and only move by
-    // (distance >> kRate), which is zero once the distance is below 2^kRate,
-    // so an entry stops short of both ends: it never falls below
-    // kEntryMin or rises above kEntryMax: [31, 65505] for a kRate of 5. Both
-    // fit in 16 bits; kP16One itself would not.
+    // Bounds on an entry: a step is zero once the distance is below 2^kRate,
+    // so entries stay in [31, 65505] for a kRate of 5, within 16 bits.
     static constexpr int kP16Bits = 16;
     static constexpr std::uint32_t kP16One = 1U << kP16Bits;  // probability 1.0, never stored
     static constexpr std::uint32_t kP16Half = kP16One / 2;

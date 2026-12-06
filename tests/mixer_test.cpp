@@ -52,18 +52,10 @@ std::pair<std::int32_t, std::int32_t> weight_range(const Mixer<Inputs, DecayingR
     return {*low, *high};
 }
 
-// The case UBSan must pass: weights at their limit, inputs at theirs.
-//
-// Strong inputs alone cannot push a weight far. Once the weights are large
-// enough for the mix to be confident, the error is 1 and the step rounds to
-// zero. Weak inputs can: six inputs of kWeakInput still only add up to
-// 6 * 8.0 * 8 = 384 at the weight limit, a p12 well short of certainty, so
-// while they keep agreeing with the bit the error stays large and every
-// weight climbs until the clamp stops it. That is the first half of the
-// test. The second half then feeds the largest inputs there are, with the
-// bit always the opposite of what the mix predicts: the largest dot product
-// and the largest steps the arithmetic will ever see. A decaying rate makes
-// its largest steps at the start, so the test runs on fresh sets too.
+// The case UBSan must pass: weights at their limit, inputs at theirs. Weak
+// agreeing inputs walk every weight up to the clamp; then the largest
+// inputs, always wrong, give the largest dot product and steps there are.
+// Fresh sets too, since a decaying rate steps largest at the start.
 template <bool DecayingRate>
 void test_weights_stay_within_the_limit() {
     constexpr std::int32_t kWeakInput = 8;

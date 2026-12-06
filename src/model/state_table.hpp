@@ -1,41 +1,26 @@
-// The bit-history states: what a context remembers of the bits it has seen,
-// in one byte.
+// The bit-history states: what a context remembers of the bits it has
+// seen, in one byte. A state counts zeros and ones, (n0, n1), with older
+// evidence discounted; a learned state map says what each state means,
+// table by table (history_table.hpp).
 //
-// A probability says what the bits in a context averaged to. It cannot say
-// how much evidence that average rests on, or whether the bits have just
-// changed their mind. A state records how many zeros and how many ones the
-// context has seen, (n0, n1), with older evidence discounted, and leaves
-// what that means to a learned table, a state map (see history_table.hpp).
-// The same state can then mean different things in different tables: three
-// ones and no zeros is strong evidence after six bytes of context and weak
-// evidence after one.
-//
-// Transitions. On a bit b, with o the other bit:
+// On a bit b, with o the other bit:
 //
 //   n_b = n_b + 1
 //   n_o = discount(n_o)        n, or n / 2 + 1 above 2
 //   n_b = min(n_b, cap(n_o))   kRunCap if n_o is 0, kMixedCap otherwise
 //
-// When the bit changes, the evidence for the old bit is halved rather than
-// kept, so a context that switches behaviour settles on the new one within
-// a few bits. Counts of 1 and 2 are too few to halve. A run, all zeros or
-// all ones, may count higher than a mixed history, because how long a
-// deterministic run has lasted is the most useful thing a state can tell
-// its map. The cap applies only to the count just incremented: a zero after
-// a run of ones gives (1, discount(kRunCap)), with n1 above kMixedCap.
+// So a context that changes behaviour settles within a few bits, and a run
+// may count higher than a mixed history: how long a run has lasted is the
+// most useful thing a state tells its map.
 //
-// Numbering. State 0 is (0, 0), so a zeroed slot holds fresh states. The
-// rest are numbered in the order a breadth-first search from state 0 finds
-// them, following bit 0 before bit 1. The table is generated from the rule
-// above at compile time; nothing in it is typed in.
+// State 0 is (0, 0), so a zeroed slot holds fresh states. The rest are
+// numbered breadth first from it, bit 0 first, generated at compile time.
 //
-// Memory: kStateCount entries of two transitions and two counts, 724 bytes.
+// Memory: kStateCount entries, 724 bytes.
 //
-// Technique: a pair of counts in a byte, with the opposite count discounted
-// when a bit is seen, is the idea behind the state tables of Matt Mahoney's
-// PAQ8 (paq8l, 2007) and lpaq1 (2007). Theirs also remember the last bit
-// and spell out every history of up to four bits, which gives 253 states.
-// The rule, caps and numbering here are this project's own.
+// Technique: discounted count pairs, the idea behind paq8l's and lpaq1's
+// states (Matt Mahoney, 2007); the rule, caps and numbering are this
+// project's own.
 #pragma once
 
 #include <algorithm>
@@ -97,12 +82,8 @@ struct GeneratedStates {
     std::size_t size = 0;
 };
 
-// Every state reachable from (0, 0), numbered breadth first. The states
-// found so far are the search's queue: each is expanded, bit 0 first, after
-// every state found before it. No count exceeds kRunCap, so `index_of`
-// covers every pair the rule can produce. Indexing either array out of
-// range, which more than kMaxStates states would do, is not a constant
-// expression, so a rule with too many states fails to compile.
+// Every state reachable from (0, 0), numbered breadth first. Too many
+// states would index out of range, which fails to compile.
 [[nodiscard]] constexpr GeneratedStates generate_states() noexcept {
     constexpr std::size_t kCountValues = kRunCap + 1;
     constexpr std::size_t kNotFound = kMaxStates;

@@ -1,30 +1,18 @@
-// Market: what the messages so far imply. The message model reads it to
-// say what the next message's fields are expected to be; nothing else is
-// remembered.
+// Market: what the messages so far imply, for the message model to set
+// expectations from. It changes only in apply(), once per complete message,
+// so both directions update identically.
 //
-// It changes in one place only: apply(), called once per message after the
-// message has been coded, with the complete message. When decoding, the
-// message is complete once its last field is decoded, so both directions
-// run the same update on the same bytes, and the two markets cannot drift
-// apart. The model reads the market through a const reference while it
-// codes.
+// Per stock, a Stock; across stocks, the members below; and the order
+// table (order_table.hpp).
 //
-// Per stock, by its 16-bit locate, a Stock. Across stocks, the members of
-// Market below. And the order table (order_table.hpp).
+// Three things kept are habits of the day file the design was measured on,
+// not ITCH rules; a file that breaks them still round-trips, at a cost:
+//   - references come from kReferenceCounters interleaved counters, one per
+//     stock, each usually going up by 4;
+//   - messages cluster by stock, so stocks are named by a move-to-front list;
+//   - timestamps never go backwards.
 //
-// Three of the things kept are facts about the day the design was measured
-// on (30 December 2019), not about ITCH. A file that breaks them still
-// round-trips, and costs more.
-//   - Order references come from kReferenceCounters interleaved counters,
-//     told apart by the reference modulo 4, and a stock uses one counter all
-//     day. Within a counter the next reference is usually the last plus 4.
-//   - Messages cluster by stock: the stock of the next message is very
-//     often one seen a moment ago. So a stock is named by its place in the
-//     list of stocks in order of last use, a move-to-front list.
-//   - Timestamps never go backwards.
-//
-// Memory: the order table, a Stock per locate and two bytes per locate for
-// the list; see memory_bytes().
+// Memory: see memory_bytes().
 #pragma once
 
 #include "itch/order_table.hpp"
@@ -42,9 +30,8 @@
 
 namespace cpress::itch {
 
-// The counters order references come from: a new reference belongs to
-// counter `reference % kReferenceCounters`. Measured on the day file: no
-// stock changed counter in 140,270,523 new references.
+// The counters references come from: counter `reference % 4`. On the day
+// file no stock changed counter all day.
 inline constexpr std::uint32_t kReferenceCounters = 4;
 
 // The fields the model and the market both read, by type. A and F share the
@@ -162,9 +149,8 @@ struct Market {
                (kLocates * sizeof(std::uint16_t));
     }
 
-    // Allocates an order table of 2^order_bits entries and everything else,
-    // in the state before any message. Throws std::bad_alloc if there is no
-    // memory.
+    // Allocates an order table of 2^order_bits entries and the rest, before
+    // any message. Throws std::bad_alloc if there is no memory.
     explicit Market(int order_bits)
         : orders(order_bits), stocks(kLocates), recent_stocks(kLocates) {
         for (std::size_t locate = 0; locate < kLocates; ++locate) {
@@ -172,9 +158,8 @@ struct Market {
         }
     }
 
-    // The update for a complete message of an ITCH type. `found` is what
-    // coding it found. Work: one move within the list of stocks, of at most
-    // kLocates entries, and a fixed number of order table operations.
+    // The update for a complete message of an ITCH type, given what coding it
+    // `found`. Bounded work: one move in the stock list, a few table edits.
     void apply(std::span<const std::uint8_t> message, const Found& found) noexcept {
         const std::uint32_t type = message[0];
         const auto locate = static_cast<std::uint16_t>(value_of(message, fields::kLocate));
@@ -269,9 +254,8 @@ struct Market {
     std::uint32_t last_attribution = 0;  // of the last attributed add, in any stock
     std::uint32_t input_history = 0;     // the last kInputHistoryBytes bytes, newest lowest
 
-    // The largest reference seen on each counter. The largest and not the
-    // last: at 09:30 orders entered earlier appear with their old, smaller
-    // references, and must not drag the head back.
+    // The largest reference seen on each counter, not the last: at 09:30
+    // older, smaller references reappear and must not drag it back.
     std::array<std::uint64_t, kReferenceCounters> heads{};
 
     // The last message of each type that is coded as plain bytes, by its

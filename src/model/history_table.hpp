@@ -1,45 +1,22 @@
-// HistoryTable: the bit histories of one context input. It says which state
-// (state_table.hpp) a context is in at each bit of the next byte; the state
-// map beside it says what that state predicts.
+// HistoryTable: the bit histories of one context input: which state
+// (state_table.hpp) the context is in at each bit of the next byte. The
+// state map beside it says what each state predicts.
 //
-// The table is an array of slots. A slot holds the states of one nibble in
-// one context, numbered as stage 2 numbers them (node 1 is the first bit;
-// node * 2 + bit is the next), and a check byte that says which context owns
-// the slot:
+//   slot     16 bytes: byte 0 a check, bytes 1-15 the states of one nibble's
+//            nodes (node 1 the first bit; node * 2 + bit the next)
+//   bucket   kWays = 4 slots, one 64-byte cache line
 //
-//   slot     16 bytes: byte 0 the check, bytes 1 to 15 the states of nodes 1 to 15
-//   bucket   kWays = 4 slots, 64 bytes
+// A key hashes to a bucket and an 8-bit check. A lookup takes the slot
+// whose check matches; otherwise it clears the slot that has learned least
+// (lowest node 1 count) and claims it. The check means two contexts on one
+// slot notice each other 255 times in 256, instead of sharing noise.
+// An empty slot has check 0; a context with check 0 adopts it harmlessly.
 //
-// A context's key is hashed to a bucket and to a check, the eight bits of
-// the hash below the bucket index. A lookup takes the first slot of the
-// bucket whose check matches. If none does, the slot that has learned least
-// is cleared and given the check. A slot learns at node 1 on every visit,
-// so the total count of its node 1 state measures how much it knows.
+// Memory: 2^slot_bits * 16 bytes, cache-line aligned, on large pages where
+// granted (table_allocator.hpp).
 //
-// Why a check. Two contexts that land on one unchecked slot share its
-// history, and each sees the other's bits as noise. With a check a
-// stranger is noticed, 255 times in 256, and gets a fresh slot instead.
-// Why four ways. A bucket is one cache line, so searching it costs no more
-// memory traffic than reading one slot.
-//
-// An empty slot has check 0 and every state 0. A context whose check is 0
-// adopts one as its own, which is harmless: the slot is in its initial
-// state either way.
-//
-// Memory: 2^slot_bits * 16 bytes, through TableAllocator: on large pages
-// where the platform grants them, and aligned to a cache line, so every
-// bucket is exactly one.
-//
-// Which bucket the next nibble needs is known before it is needed (mix9.hpp
-// says how), so a caller can prefetch(key) it while other work goes on, and
-// select(key) finds it in the cache. Both find the bucket through locate().
-//
-// Update rule: the state at the current node follows next_state().
-//
-// Technique: a 16-byte slot per nibble with an 8-bit check, searched among
-// neighbouring slots within a 64-byte line, and replacing the slot whose
-// first state has the lowest count, is the hash table of Matt Mahoney's
-// lpaq1 (2007), which tries three slots where this tries four.
+// Technique: the hash table of Matt Mahoney's lpaq1 (2007), which searches
+// three slots where this searches four.
 #pragma once
 
 #include "model/context_table.hpp"
@@ -59,8 +36,7 @@ namespace cpress::model {
 namespace detail {
 
 // The p22 a state's own counts suggest: (2 * n1 + 1) / (2 * (n0 + n1) + 2),
-// rounded down. For state 0 that is one half. The numerator is below
-// 2^7 * 2^22, so 64 bits are plenty.
+// rounded down; one half for state 0. Fits in 64 bits.
 [[nodiscard]] constexpr std::uint32_t counts_p22(std::uint8_t state) noexcept {
     const std::uint64_t numerator = (2 * std::uint64_t{ones(state)}) + 1;
     const std::uint64_t denominator = (2 * std::uint64_t{zeros(state) + ones(state)}) + 2;
@@ -77,9 +53,8 @@ namespace detail {
 
 }  // namespace detail
 
-// Where a state map starts: each state's entry at the estimate its counts
-// suggest, with count 0, so that its first update replaces most of the
-// guess.
+// Where a state map starts: each state at the estimate its counts suggest,
+// with count 0, so the first update replaces most of the guess.
 inline constexpr std::array<std::uint32_t, kStateCount> kStateMapInitialP22 =
     detail::make_state_map_p22();
 
@@ -93,9 +68,8 @@ public:
     static constexpr std::size_t kSlotBytes = 16;
     static constexpr std::size_t kWays = 4;
 
-    // The hash keeps 64 - bucket_bits and 56 - bucket_bits bits, and a shift
-    // by 64 is undefined, so there are at least two buckets. The slot count
-    // fits in 32 bits.
+    // At least two buckets: the hash keeps 64 - bucket_bits bits, and a
+    // shift by 64 is undefined.
     static constexpr int kMinSlotBits = 3;
     static constexpr int kMaxSlotBits = 31;
 
@@ -181,9 +155,8 @@ private:
     static_assert(kSlotBytes == kNibbleDone, "the check, then one state per node");
     static_assert(sizeof(Slot) * kWays == kCacheLineBytes, "a bucket is one cache line");
 
-    // The way of `bucket` that `check` owns: the first whose check matches,
-    // or else the one whose node 1 state has the lowest total count (the
-    // first, on a tie), cleared and given the check.
+    // The way of `bucket` that `check` owns, or else the one with the lowest
+    // node 1 count (the first on a tie), cleared and given the check.
     [[nodiscard]] static std::size_t claim(std::span<Slot, kWays> bucket,
                                            std::uint8_t check) noexcept {
         for (std::size_t way = 0; way < kWays; ++way) {

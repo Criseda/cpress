@@ -1,20 +1,11 @@
-// The NASDAQ TotalView-ITCH 5.0 message schema: every message type, its
-// length and its fields. This file holds what the specification says and
-// nothing about how a message is modelled.
+// The NASDAQ TotalView-ITCH 5.0 message schema: every type, its length and
+// fields, as the specification gives them (the PDF of 28 February 2024,
+// linked from docs/idea.md, sections 1.1 to 1.8). Nothing about modelling.
 //
-// Source: Nasdaq TotalView-ITCH 5.0, the specification PDF dated 28 February
-// 2024 (the link is in docs/idea.md), sections 1.1 to 1.8. Every offset and
-// length below was typed from its tables.
-//
-// A message is a type byte and then fields, each at a fixed offset. All
-// integers are big-endian and unsigned; text is ASCII, padded on the right
-// with spaces. Every type starts with the same three fields after the type
-// byte: the stock locate, a small integer that names the stock for the day;
-// a tracking number; and a timestamp in nanoseconds since midnight.
-//
-// The specification defines messages, not files. In the day files Nasdaq
-// publishes, each message is preceded by its length as a 2-byte big-endian
-// integer (kLengthPrefixBytes); that framing is all a file adds.
+// A message is a type byte, then fields at fixed offsets: big-endian
+// unsigned integers, or ASCII padded with spaces. Every type starts with the
+// stock locate, a tracking number and a timestamp (ns since midnight).
+// Day files put a 2-byte big-endian length before each message.
 #pragma once
 
 #include <algorithm>
@@ -28,9 +19,8 @@
 
 namespace cpress::itch {
 
-// What a field holds, as the specification types it, with the fields every
-// message shares and the two kinds of identifier told apart from plain
-// integers.
+// What a field holds, as the specification types it, with the shared fields
+// and the two kinds of identifier told apart.
 enum class FieldKind : std::uint8_t {
     Alpha,      // text or a one-character code
     Integer,    // a count or a time
@@ -424,13 +414,10 @@ inline constexpr std::array<std::uint8_t, 256> kLayoutIndex = make_layout_index(
     return detail::kLayoutIndex[static_cast<std::uint8_t>(layout.type)];
 }
 
-// The field called `name` in messages of `type`. For constants: a name the
-// schema does not have throws, which in a constant expression is a compile
-// error.
-//
-// It searches kLayouts rather than asking layout_of(): GCC with
-// -fsanitize=undefined does not accept the comparison of that pointer with
-// nullptr as a constant expression.
+// The field called `name` in messages of `type`; an unknown name is a
+// compile error in a constant expression. It searches kLayouts rather than
+// calling layout_of(), which GCC's UBSan will not compare with nullptr in a
+// constant expression.
 [[nodiscard]] constexpr Field field_of(char type, std::string_view name) {
     for (const MessageLayout& layout : kLayouts) {
         if (layout.type == type) {
@@ -476,9 +463,8 @@ constexpr void store_big_endian(std::span<std::uint8_t> bytes, std::uint64_t val
     return load_big_endian(bytes_of(message, field));
 }
 
-// The layout of the message at the front of `input`, if one is there whole:
-// a length prefix that equals the length of the type that follows it, and
-// that many bytes. Otherwise nullptr. This is the file framing, and the one
+// The layout of the message at the front of `input`, if one is there whole
+// (a length prefix matching its type's length), else nullptr. The one
 // definition of "the next thing is a message".
 [[nodiscard]] constexpr const MessageLayout* framed_message_at(
     std::span<const std::uint8_t> input) noexcept {

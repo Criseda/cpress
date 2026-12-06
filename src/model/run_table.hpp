@@ -1,69 +1,35 @@
-// RunTable: the bit histories of one context input, as HistoryTable keeps
-// them, except that a context that has only ever gone one way is kept in a
-// 30-bit run entry instead of a 16-byte slot. Codec 9's tables.
+// RunTable: codec 9's bit histories, as HistoryTable keeps them, except
+// that a context that has only ever gone one way is kept in a 30-bit run
+// entry instead of a 16-byte slot.
 //
-// Why runs. In a large table most contexts are seen once or a few times,
-// and the same byte follows them each time. Such a context's slot is
-// determined by its count: every node on the path of its byte is in the
-// state that many equal bits give (state_table.hpp), and every other node
-// is in state 0. So it can be kept as its check, the byte and the count, a
-// fraction of a slot, and give back exactly the states a slot would hold.
-// Where a table cannot fit all its contexts, the runs let it keep about
-// twice as many (docs/stages/stage-11.md, D2).
+// Why: most contexts in a large table are seen a few times, followed by the
+// same byte each time. Such a slot is fixed by its count (state_table.hpp),
+// so check, byte and count give back exactly the states a slot would hold,
+// and a full table keeps about twice as many contexts.
 //
-// The table is an array of 64-byte lines, each of kWays ways of 16 bytes.
-// A way is one of two things, told apart by byte 0:
-//
-//   slot   byte 0 the check (never 0), bytes 1 to 15 the states of nodes 1
-//          to 15 of one nibble in one context, as in HistoryTable
+// Layout: 64-byte lines of kWays 16-byte ways. Byte 0 tells them apart:
+//   slot   byte 0 the check (never 0), bytes 1-15 one nibble's states
 //   group  byte 0 is 0; four run entries:
-//            bytes 1 to 8    four 16-bit keys: a 14-bit check, whether the
-//                            run is of a byte, and whether it is live
-//            bytes 9 to 12   four values: a byte, or a nibble
-//            bytes 13 to 15  four 6-bit counts
+//            bytes 1-8    four 16-bit keys: 14-bit check, byte run, live
+//            bytes 9-12   four values: a byte, or a nibble
+//            bytes 13-15  four 6-bit counts
+// A key's slot and runs share its line, so a lookup reads one cache line.
 //
-// A zeroed way is an empty group. A key's slot and runs share its line, so
-// a lookup reads one cache line, and a group's four keys are one 8-byte
-// load. Laid out as four 30-bit fields instead, the same entries cost 23%
-// more time on enwik8 (stage 11's brief).
+// A new context starts as a run of its first byte. When it leaves the path,
+// the nibble that left gets a slot, and the other nibble of a byte run, if
+// it kept to the path, stays a nibble run. A selected run is unpacked into
+// a scratch slot in the last line, so the per-bit loop is HistoryTable's;
+// the next select() settles it.
 //
-// A run is of a byte or of a nibble. A context new to the table starts as a
-// run of the first byte it sees: two nibbles, one entry. When it sees
-// another, it is promoted: the nibble that left the path gets a slot, built
-// from the states its run implied and the bits just coded. A byte run whose
-// first nibble left keeps its second nibble as a nibble run, under the key
-// of that nibble's context; a byte run whose second nibble left keeps its
-// first, as a nibble run. A second-nibble key that is new to the table
-// starts as a nibble run likewise.
+// Eviction: a way is worth node 1's count for a slot, or its group's counts
+// summed. A new slot takes the cheapest way. A new entry takes the weakest
+// entry, or turns the weakest slot into a group if that slot is worth less
+// than kSlotToGroup times the weakest count.
 //
-// A run selected is unpacked into a scratch slot in the table's last line,
-// which no key reaches, and state() and update() use it as any slot, so
-// the per-bit loop is HistoryTable's. The next select() settles it: if the
-// nibble kept to the run's path, the count goes up, to kRunCap at most; if
-// not, it is promoted.
+// Memory: the bytes it is given, any whole number of lines (table_allocator.hpp).
 //
-// Which way goes. A way is worth what its slot has learned (node 1's count,
-// as in HistoryTable) or the sum of its group's counts. A new slot takes
-// the way worth least. A new entry takes the weakest entry of the line, or
-// turns the weakest slot into a group if that slot is worth less than
-// kSlotToGroup times the weakest entry's count.
-//
-// Keys are made by context_key() or with_marker(): marker 0 is a byte's
-// first nibble, and kNibbleDone + the first nibble its second. RunTable
-// reads that from a key: a first-nibble key may start a byte run.
-//
-// Memory: the bytes it is given, a whole number of lines, any number, not
-// only a power of two: a key's line is the top 32 bits of its hash times
-// the number of lines, over 2^32. On large pages where the platform grants
-// them, and aligned to a cache line (table_allocator.hpp).
-//
-// Update rule: the state at the current node follows next_state(); the
-// table changes at select(), as above.
-//
-// Technique: the slots and lines are lpaq1's hash table, as HistoryTable's.
-// A context kept by its count while it is deterministic is paq8's "run
-// model" in spirit, which predicts the byte a context last saw; here the
-// run stands in for the slot exactly rather than predicting beside it.
+// Technique: lpaq1's hash table, as HistoryTable; runs are paq8's run model
+// in spirit, but here a run stands in for the slot exactly.
 #pragma once
 
 #include "model/context_table.hpp"
@@ -105,28 +71,17 @@ inline constexpr RunStates kRunStates = make_run_states();
 static_assert(kRunStates.cap == kRunCap, "equal bits stop moving a state at the count cap");
 
 // ---- Four 16-bit lanes in one 64-bit word. ----
-//
-// An optimisation, and the only reason these exist. A group's four keys are
-// eight bytes in a row, so RunTable::find() loads them as one word and
-// compares all four with the key it wants at once, lane k holding entry k,
-// instead of entry by entry. Entry by entry, the search took about a tenth
-// of codec 9's time decoding enwik8. tests/run_table_test.cpp checks each
-// helper against the plain loop it stands for.
+// An optimisation: find() compares a group's four keys with one load
+// instead of entry by entry. tests/run_table_test.cpp checks each helper
+// against the plain loop it stands for.
 inline constexpr int kLaneBits = 16;
 inline constexpr std::uint64_t kLanes = 0x0001'0001'0001'0001;  // 1 in each lane
 inline constexpr std::uint64_t kLaneTops = 0x8000 * kLanes;     // the top bit of each lane
 
 // Which lanes of `x` are 0: the top bit of each such lane, and no other bit.
-// Plainly, for each lane k, bit 16k + 15 = (lane k == 0). Without a loop, for
-// every lane at once:
-//
-//   x & kLow   the lane without its top bit, so that adding cannot carry
-//              into the next lane
-//   + kLow     sets the top bit unless the other 15 bits are all 0
-//   | x        sets it as well if the lane's own top bit was set
-//
-// so a lane's top bit is now 1 exactly when the lane is not 0. Inverting,
-// and keeping only the top bits, leaves those of the lanes that are.
+// Plainly, for each lane k, bit 16k + 15 = (lane k == 0). Without a loop:
+// (x & kLow) + kLow sets a lane's top bit unless its low 15 bits are all 0,
+// `| x` adds its own top bit; inverting leaves the zero lanes' top bits.
 [[nodiscard]] constexpr std::uint64_t zero_lanes(std::uint64_t x) noexcept {
     constexpr std::uint64_t kLow = ~kLaneTops;  // 0x7FFF in each lane
     return ~(((x & kLow) + kLow) | x) & kLaneTops;
@@ -134,11 +89,8 @@ inline constexpr std::uint64_t kLaneTops = 0x8000 * kLanes;     // the top bit o
 
 // The lanes' top bits, gathered into bits 0 to 3, lane k's into bit k.
 // Plainly, ((tops >> 15) & 1) | ((tops >> 30) & 2) | ((tops >> 45) & 4) |
-// ((tops >> 60) & 8), in one multiply instead. After the shift, lane k's
-// bit is at 16k. Multiplying by kGather adds copies of it 0, 15, 30 and 45
-// places up, and the one moved 15 * (3 - k) lands on bit 45 + k. No two of
-// the sixteen copies land on the same bit, so nothing carries, and bits 45
-// to 48 are the four lanes'.
+// ((tops >> 60) & 8). One multiply moves each to bit 45 + k; no two copies
+// meet, so nothing carries.
 [[nodiscard]] constexpr std::uint32_t lane_bits(std::uint64_t tops) noexcept {
     constexpr std::uint64_t kGather =
         1 + (std::uint64_t{1} << 15) + (std::uint64_t{1} << 30) + (std::uint64_t{1} << 45);
@@ -170,8 +122,7 @@ public:
     static constexpr std::size_t kWays = 4;
     static constexpr std::size_t kLineBytes = kSlotBytes * kWays;
     static constexpr std::size_t kGroupEntries = 4;
-    // A slot is turned into a group if it is worth less than this many
-    // times the weakest entry's count. Chosen on enwik8 (stage 11's brief).
+    // A slot becomes a group if worth less than this times the weakest count.
     static constexpr std::uint32_t kSlotToGroup = 3;
 
     // Two lines at least: one a key can reach and the scratch line.
@@ -181,9 +132,8 @@ public:
         return bytes;
     }
 
-    // Allocates `bytes` of empty lines, a whole number of them, at least
-    // kMinBytes, and fewer than 2^32 lines. Throws std::bad_alloc if there
-    // is no memory.
+    // Allocates `bytes` of empty lines: at least kMinBytes, fewer than 2^32
+    // lines. Throws std::bad_alloc if there is no memory.
     explicit RunTable(std::uint64_t bytes)
         : lines_(static_cast<std::size_t>(bytes / kLineBytes) - 1),
           slots_(static_cast<std::size_t>(bytes / kSlotBytes)) {
@@ -252,14 +202,11 @@ public:
         state = next_state(state, bit);
     }
 
-    // How often the run selected has been seen before: 0 if a slot is
-    // selected, or a run new to the table. Its path is the nodes whose
-    // state is not 0.
+    // How often the selected run has been seen before: 0 for a slot or a new
+    // run. Its path is the nodes whose state is not 0.
     //
-    // pending_count_ alone, for speed: select() sets it to 0 when it
-    // selects a slot, so it need not ask whether a run is selected, a
-    // branch the processor mispredicted. The plain form:
-    // pending_ != Pending::None ? pending_count_ : 0.
+    // For speed, no branch: select() zeroes pending_count_ when it picks a
+    // slot. Plainly: pending_ != Pending::None ? pending_count_ : 0.
     [[nodiscard]] std::uint32_t run_count() const noexcept {
         assert(pending_ != Pending::None || pending_count_ == 0);
         return pending_count_;
@@ -322,18 +269,16 @@ private:
         Nibble,      // a nibble run
     };
 
-    // A key's place: its line, its check as a slot, and its check as an
-    // entry, from other bits of the hash than the line's. A slot's check is
-    // never 0, which marks a group.
+    // A key's place: its line, and its checks as a slot (never 0) and as an
+    // entry, from other bits of the hash than the line's.
     struct Location {
         std::size_t line;
         std::uint32_t slot_check;
         std::uint32_t entry_check;
     };
 
-    // The line is the top 32 bits of the hash times lines_, over 2^32: a
-    // multiply and a shift, which spread keys over any number of lines as
-    // evenly as hash % lines_ would, without its division.
+    // The line is (top 32 bits of the hash * lines_) >> 32: as even as
+    // hash % lines_, without the division.
     [[nodiscard]] Location locate(std::uint64_t key) const noexcept {
         const std::uint64_t hash = key * kHashMultiplier;
         const std::uint32_t check = static_cast<std::uint32_t>(hash >> 24) & 0xFF;
@@ -348,16 +293,10 @@ private:
         std::uint32_t entries = 0;    // bit i * kGroupEntries + k: entry k of way i is its run
     };
 
-    // Searches the key's line. Plainly:
-    //
-    //   for each way of the line
-    //     if its check byte is the slot check, it is the key's slot
-    //     if it is a group, each entry that is live and has the entry check
-    //       is the key's run
-    //
-    // Optimised, as the search select() makes once a nibble in every table:
-    // a group's four entries are compared at once (live_matches()), and
-    // there are no branches, which measured no slower and no faster.
+    // Searches the key's line. Plainly: a way whose check byte is the slot
+    // check is the key's slot; in a group, a live entry with the entry check
+    // is the key's run. For speed, a group's four entries are compared at
+    // once (live_matches()).
     [[nodiscard]] Found find(const Location& location) const noexcept {
         Found found;
         const std::uint64_t wanted = (location.entry_check | kLiveBit) * kLanes;
@@ -370,10 +309,8 @@ private:
         return found;
     }
 
-    // Four bits, one per entry of `way`, whose check byte is `check`: set
-    // where the entry is live and has the entry check. `wanted` is that
-    // check with the live bit, in every lane. 0 if the way is a slot, whose
-    // bytes are states, not keys.
+    // One bit per entry of `way`: set where it is live with the entry check.
+    // `wanted` is that check with the live bit in every lane. 0 for a slot.
     [[nodiscard]] std::uint32_t live_matches(std::size_t way, std::uint32_t check,
                                              std::uint64_t wanted) const noexcept {
         // All ones if the way is a group, else 0: a mask in place of a branch.
@@ -397,9 +334,8 @@ private:
 
     // ---- A group's entries, by index: way * kGroupEntries + entry. ----
 
-    // A group's four keys as one word, entry k's in lane k, bits 16k to
-    // 16k + 15, on any machine: put_entry() stores each key low byte first,
-    // and a big-endian load would put the first byte at the top.
+    // A group's four keys, entry k's in lane k, on any machine: put_entry()
+    // stores each key low byte first.
     [[nodiscard]] std::uint64_t group_keys(std::size_t way) const noexcept {
         std::uint64_t keys = 0;
         std::memcpy(&keys, &slots_[way][kKeysAt], sizeof keys);  // one load
@@ -472,9 +408,8 @@ private:
         unpack(pending_nibble_, pending_count_);
     }
 
-    // Selects the run just put in `entry`, new to the table. A shortcut, for
-    // speed: select_run() would read back what was just written. Nothing
-    // has been seen, so every state is 0.
+    // Selects the new run just put in `entry`, every state 0. For speed:
+    // select_run() would read back what was just written.
     void select_new_run(std::size_t entry, std::uint32_t check, bool first_nibble) noexcept {
         pending_run_ = {.check = check, .byte_run = first_nibble};
         pending_entry_ = entry;
@@ -484,9 +419,8 @@ private:
         slots_[scratch()].fill(0);
     }
 
-    // The second nibble of a byte run whose first nibble kept to its path:
-    // the same entry, its low nibble. Settling the first nibble wrote
-    // nothing, so the entry is as the first select() read it.
+    // The second nibble of a byte run whose first kept to its path: the same
+    // entry, unchanged since select() read it.
     void select_second_nibble_of_byte_run() noexcept {
         assert(get_entry(pending_entry_) == pending_run_);
         pending_count_ = pending_run_.count;
@@ -509,14 +443,11 @@ private:
         }
     }
 
-    // The nibble a new run's scratch slot was coded with: from state 0,
-    // each node on its path has seen one bit, and no other node has.
+    // The nibble a new run's scratch slot was coded with: each node on its
+    // path has seen one bit, others none.
     //
-    // Plainly, at each node, node * 2 + (ones(slot[node]) != 0). For speed,
-    // the node's state is compared with the state one 1 makes instead: a
-    // node has seen one bit at most, so it has seen a 1 exactly when it is
-    // in that state, and the four steps, each waiting on the one before, no
-    // longer wait on a table of counts as well.
+    // For speed, a node's state is compared with the state one 1 makes,
+    // which needs no table lookup. Plainly: node * 2 + (ones(slot[node]) != 0).
     [[nodiscard]] std::uint32_t coded_nibble() const noexcept {
         constexpr std::uint8_t kAfterZero = kRunStates.state[1][0];
         constexpr std::uint8_t kAfterOne = kRunStates.state[1][1];
@@ -545,10 +476,9 @@ private:
         return same != 0;
     }
 
-    // Ends the nibble the scratch slot stood for, if it stood for one.
-    // Between a select() and the next, nothing writes the table but
-    // update(), to the scratch slot, so the run's entry is as select() read
-    // it, and is not read again.
+    // Ends the nibble the scratch slot stood for, if any. Only update()
+    // writes between selects, and only to the scratch slot, so the run's
+    // entry is as select() read it.
     void settle() noexcept {
         const Pending pending = pending_;
         pending_ = Pending::None;
@@ -588,9 +518,7 @@ private:
     }
 
     // A run seen again, on its path: its count goes up, once per byte for a
-    // byte run. Only the count changes, and it was not 0, so only the count
-    // is written, for speed: put_entry() would write the same key and value
-    // again.
+    // byte run. For speed, only the count is written.
     void settle_kept(Pending pending) noexcept {
         if (pending == Pending::ByteFirst) {
             first_nibble_ = pending_nibble_;
@@ -674,12 +602,10 @@ private:
         return least;
     }
 
-    // The entry for a key at `location`, for the caller to fill: `own`, its
-    // live entry, unless that is kNone; else the line's first empty entry,
-    // since none is weaker; else, every entry being live, the weakest,
-    // unless the line has no groups, or has a slot worth less than
-    // kSlotToGroup times that entry's count. Then the weakest slot becomes
-    // an empty group, and its first entry is the one chosen.
+    // The entry for a key at `location`, for the caller to fill: its own live
+    // entry `own`, else the first empty one, else the weakest, unless a slot
+    // is worth less than kSlotToGroup times that count (or there is no
+    // group): then the weakest slot becomes an empty group.
     [[nodiscard]] std::size_t claim_entry(const Location& location, std::size_t own) noexcept {
         if (own != kNone) return own;
         const std::size_t first = location.line * kWays;
@@ -698,9 +624,7 @@ private:
     }
 
     // The first entry of the line whose count is 0, or kNone. An entry is
-    // live exactly while its count is not 0, so a group's four live bits
-    // answer at once, for speed: looking for the weakest count first, which
-    // unpacks every count, cost more.
+    // live exactly while its count is not 0, so the live bits answer at once.
     [[nodiscard]] std::size_t first_empty_entry(std::size_t first) const noexcept {
         for (std::size_t way = first; way < first + kWays; ++way) {
             if (!is_group(way)) continue;

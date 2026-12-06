@@ -1,13 +1,7 @@
-// cpress: streaming. Compression and decompression file to file, for inputs
-// too large to hold in memory, and the two interfaces a codec that can
-// stream reads and writes through.
-//
-// The archive is the same bytes either way: compress_file() and compress()
-// make identical archives of the same input with the same codec.
-//
-// A codec that can stream has Codec::encode_stream and decode_stream; one
-// that cannot is run on whole buffers, so every codec works through the
-// functions here.
+// cpress: streaming. File-to-file compression and decompression for inputs
+// too large for memory, and the interfaces a streaming codec reads and
+// writes through. compress_file() and compress() make identical archives;
+// a codec that cannot stream is run on whole buffers.
 #pragma once
 
 #include "cpress/cpress.hpp"
@@ -56,34 +50,23 @@ public:
     virtual void write(ByteView bytes) = 0;
 };
 
-// Writes the archive of the file `input` to `output`, replacing any
-// existing file. The input is read a block at a time if the codec can
-// stream, as many times as the codec needs, and whole otherwise. Throws
-// Error on failure, and then leaves no temporary file and any file that was
-// at `output` as it was: the archive is written as a temporary file, in a
-// new directory beside `output`, and renamed once it is complete.
-//
-// The rename replaces the file at `output`; it does not write into it. A
-// symbolic link there becomes a regular file and its target is unchanged,
-// other hard links to the old file keep the old contents, and the new file
-// has the permissions of any new file.
+// Writes the archive of the file `input` to `output`, replacing any file
+// there. On failure throws Error and leaves `output` as it was: the archive
+// is written as a temporary file beside it and renamed when complete. The
+// rename replaces the file: a symbolic link there becomes a regular file,
+// and other hard links keep the old contents.
 void compress_file(const std::filesystem::path& input, const std::filesystem::path& output,
                    const Codec& codec = default_codec());
 
 // Writes the original data of the file `archive` to `output`, replacing any
-// existing file. The archive is read and the output written a block at a
-// time if the codec can stream, and both are held whole otherwise. Throws
-// Error if the archive is malformed or the decoded data fails the size or
-// checksum check, and then leaves no output file and no temporary file: the
-// data is written as a temporary file, in a new directory beside `output`,
-// and renamed only once it has been checked. It replaces the file at
-// `output` as compress_file() does.
+// file there. Throws Error if the archive is malformed or the size or
+// checksum is wrong, leaving no output: the data is renamed into place only
+// once checked.
 void decompress_file(const std::filesystem::path& archive, const std::filesystem::path& output);
 
 // Writes the original data of `archive` to `output`. Throws Error as
-// decompress() does. The size and the checksum can only be checked at the
-// end, so by then `output` has taken everything: a caller that must not
-// keep bad data discards what it was given when this throws.
+// decompress() does, but only at the end, when `output` has taken
+// everything: a caller must discard it then.
 void decompress(ByteView archive, ByteSink& output);
 
 // The same, for the `archive_size` bytes `archive` gives, read a block at a

@@ -140,6 +140,9 @@ bits, not `p`.
 - Each model component states what it predicts, how much memory it uses, and
   its update rule. Credit the technique it comes from.
 - Comment invariants and reasons. Do not narrate what the code already says.
+- Keep comments short; readers skim. Derivations, design history and
+  measurements belong in `docs/write-up.md` and commit messages. An
+  optimisation says that it is one and gives the plain form, not its numbers.
 - A comment is part of the code. It changes in the same commit as the code
   it describes; a comment that is no longer true is a bug.
 - A bound or figure in a comment says which constant it follows from, so it

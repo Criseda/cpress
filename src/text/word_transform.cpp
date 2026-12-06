@@ -99,13 +99,9 @@ struct WordHash {
 template <typename Value>
 using WordMap = std::unordered_map<std::string, Value, WordHash, std::equal_to<>>;
 
-// The code bytes, flags and code lengths of one stream: K, B1 and B2 in
-// word_transform.hpp.
-//
-// A code is a number written in base K, with the code bytes as its digits:
-// the code byte at index i stands for the digit i. The first B1 code bytes
-// are whole codes, one byte each. The next B2 lead two-byte codes, and the
-// rest lead three-byte codes; every digit after a lead may be any code byte.
+// The code bytes, flags and code lengths of one stream (K, B1, B2 in
+// word_transform.hpp). A code is a number in base K, the code bytes its
+// digits: B1 one-byte codes, B2 two-byte leads, and three-byte leads.
 class Layout {
 public:
     // `codes` ascending, and `one_byte_codes` + `two_byte_leads` at most
@@ -169,9 +165,8 @@ public:
         return position(byte) >= 0 || byte == escape_ || byte == capital_ || byte == upper_;
     }
 
-    // Appends the code of word `index`, below capacity(). Words are numbered
-    // through the one-byte codes, then the two-byte codes, then the
-    // three-byte codes, each in order of their digits.
+    // Appends the code of word `index`, below capacity(): numbered through the
+    // one-, two- and three-byte codes, in digit order.
     void append_code(std::size_t index, Bytes& out) const {
         const std::size_t base = code_count();
         if (index < one_byte_codes_) {
@@ -230,10 +225,9 @@ using Occurrences = std::array<std::uint64_t, kByteValues>;
     return {std::move(codes), {flags[0], flags[1], flags[2]}, kOneByteCodes, kTwoByteLeads};
 }
 
-// The dictionary: every word seen at least kMinCount times, as many as the
-// layout has codes for, the commonest first, then alphabetical within each
-// code length. Ties in count go to the alphabetically first word, so the
-// result depends on nothing but the input.
+// The dictionary: words seen at least kMinCount times, as many as there are
+// codes, commonest first, alphabetical within a code length. Ties go to the
+// alphabetically first, so only the input decides.
 [[nodiscard]] std::vector<std::string> choose_words(const WordMap<std::uint64_t>& counts,
                                                     const Layout& layout) {
     std::vector<std::pair<std::string, std::uint64_t>> frequent;
@@ -278,9 +272,8 @@ void write_words(const std::vector<std::string>& words, Bytes& out) {
     out.push_back(kLineFeed);
 }
 
-// What the transform sees in its input: a byte that is not a letter, a
-// whole run of letters short enough to be a word, or a piece of a run too
-// long to be one.
+// What the transform sees: a non-letter byte, a run of letters short enough
+// to be a word, or a piece of one too long.
 struct Piece {
     enum class Kind : std::uint8_t { Other, Word, LongRun };
     Kind kind = Kind::Other;
@@ -506,11 +499,9 @@ Dictionary::~Dictionary() = default;
 
 std::uint64_t Dictionary::forward(ByteSource& input, ByteSink& stream,
                                   std::size_t block_bytes) const {
-    // The layout and the dictionary go first, in a vector of their own and
-    // not into the reserved block: with a reserve() before them, GCC 15
-    // warns that the push_back() after it frees a pointer operator new did
-    // not return (-Wfree-nonheap-object), which is not so, and warnings are
-    // errors in CI.
+    // The layout and dictionary go in a vector of their own: after a
+    // reserve(), GCC 15 wrongly warns (-Wfree-nonheap-object), and warnings
+    // are errors in CI.
     Bytes head;
     write_layout(choice_->layout, head);
     write_words(choice_->words, head);

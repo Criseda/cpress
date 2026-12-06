@@ -1,135 +1,33 @@
-// Mix9: the stage 3 predictor. It predicts each bit nine times, mixes the
-// nine predictions, and corrects the mix.
+// ContextMix: the model behind codecs 3 and 5 to 9. Each bit is predicted
+// from many contexts; the predictions are mixed, and the mix refined.
 //
-//   orders 1 to 6   the bit history of the last 1 to 6 bytes as a context
-//                   (HistoryTable), read through a state map
-//   word            the history of the current word so far
-//   bigram          the same, with the word before it
-//   match           the byte that followed the last occurrence of the last
-//                   seven bytes (MatchModel)
-//   mixer           how far to trust each, given the previous byte and how
-//                   long the match has run
-//   two APMs        the mixer's output refined by the partial byte, and by
-//                   the partial byte with the previous byte
+//   orders 1-7    bit histories of the last 1 to 7 bytes, read through
+//                 state maps (HistoryTable, or RunTable with runs)
+//   word, bigram  the word so far, and it with the word before
+//   match         the byte that followed the last occurrence of the
+//                 recent bytes (MatchModel)
+//   mixer         how far to trust each input, by context
+//   APMs          refine the mix by the partial byte and the bytes before
 //
-// Why histories rather than probabilities. A stage 2 counter says what the
-// bits in its context averaged to. It cannot say how much evidence the
-// average rests on, and it turns evidence into a probability by the same
-// rule in every table. A state says how many of each bit were seen,
-// recently, and a state map learns, in each table separately, what that
-// much evidence is worth there: three 1s and no 0s mean more after six
-// bytes of context than after one. The slots are checked too, so a context
-// that lands on another's slot notices (history_table.hpp).
+// The template parameters switch on each codec's additions, and the aliases
+// at the end name the frozen models. docs/write-up.md says what each is
+// worth.
+//   Shortcuts (codec 6)  a long match's byte can be coded as one flag; the
+//                        APMs and mixer skip bits they are sure of
+//   Classes (codec 7)    byte-class tables, weight sets chosen per bit, a
+//                        bias input; order 6 skipped
+//   Layered (codec 8)    two more mixers, a final mixer and a third APM
+//   Runs (codec 9)       every table a RunTable, each sized on its own
 //
-// Why words. A byte context of fixed length straddles words badly: after
-// "the " order 4 sees the end of one word and a space. The word contexts
-// see the word being spelled, and the word before it, whatever their
-// lengths.
+// Lookahead: tables far larger than the cache are read at places that
+// depend on the byte before. prefetch_after() fetches the next byte's lines
+// from a copy of the model's state, by the same key functions, so a hint
+// cannot disagree with the model. Hints change no prediction.
 //
-// Memory: set by the level, kMinLevel to kMaxLevel; see memory_bytes().
-// Each history table has 2^level slots of 16 bytes, except orders 1 and 2,
-// which have too few contexts to use more than 2^14 and 2^22. The match
-// model's buffer is as large as one history table. The two APMs, the mixer
-// and the maps add a fixed 4.2 MiB, most of it the second APM; with
-// classes, 20 MiB more (below). With shortcuts, FlagModel adds two tables
-// of one byte per entry, each with an eighth as many entries as a history
-// table has slots (flag_table_bits()).
-// With runs, the tables are sized otherwise (table_bytes()).
-// The tables, the match model and the APMs are on large pages where the
-// platform grants them (table_allocator.hpp).
+// Memory: set by the level; see memory_bytes(). Tables are on large pages
+// where the platform grants them (table_allocator.hpp).
 //
-// Why look ahead. Each byte selects sixteen buckets, two per history table,
-// and a match model entry, at places that depend on the byte before it, in
-// tables far larger than the cache. Waiting for them was about 40% of the
-// time at v0.3. A hint can fetch them early, if something knows the byte
-// before the model does.
-// prefetch_after(byte, next) fetches what the byte after `byte` will select,
-// computed from a copy of the model's state by the functions select_slots()
-// uses, so the two cannot disagree. The encoder has the whole input and
-// gives it the true bytes, a whole byte before the buckets are needed. The
-// decoder cannot know the next byte, but a running match predicts it, and
-// prefetch_from_match() fetches for that guess. As bits arrive, the decoder
-// also narrows what is possible, and prefetch_decoded() fetches for the
-// last two candidates. A wrong guess fetches lines nobody reads: a little
-// memory traffic, never a changed prediction, since a hint writes nothing
-// and reads nothing the model uses.
-//
-// Update rule: every map, table, the match model, the mixer's selected
-// weights and the APMs' nearer points learn each bit, except what the
-// shortcuts below skip; see each component.
-//
-// Six models, one class. ContextMix is a template on the number of byte
-// contexts, the largest level, whether it takes shortcuts, whether it uses
-// byte classes, an order it skips, whether it has a second layer, and
-// whether its tables keep runs, and everything above is written in terms
-// of them. Mix9 is ContextMix<6, 23>, codec 3's model, frozen at v0.3.
-// Mix10 is ContextMix<7, 25>, codec 5's: an order-7 table as well, so ten
-// predictions, and a largest level with four times the memory, for the
-// word streams of files of a gigabyte (docs/stages/stage-7.md, sections 3
-// and 4), frozen at v1.1. Mix10Flag is Mix10 with shortcuts, codec 6's,
-// frozen at v1.2. Mix11 is Mix10Flag with classes and without order 6,
-// codec 7's: eleven predictions, frozen at v1.3. Mix12 is Mix11 with order
-// 6 again and a second layer, codec 8's: twelve predictions, frozen at
-// v1.4. Mix13 is Mix12 with runs, codec 9's, in a quarter of the memory.
-//
-// Shortcuts: work skipped where the model is already sure, measured in
-// docs/stages/stage-8.md.
-//   the flag    while a long match runs, the byte can be coded as one
-//               decision, "it is the match's guess" (FlagModel). When it
-//               is, nothing else predicts or learns the byte. When it is
-//               not, the eighth bit is certain once seven agree with the
-//               guess, and is not coded (exclusion).
-//   the APMs    are neither read nor trained on a bit the mixer is already
-//               near certain of.
-//   the mixer   does not learn from a bit it predicted within a few parts
-//               in 4096.
-//
-// Classes: codec 7's additions, measured in docs/stages/stage-9.md,
-// section 2. Each byte has one of sixteen classes (byte_classes.hpp).
-//   class tables  two more history tables, keyed by the classes of the
-//                 last 12 bytes and of the last 6.
-//   weight sets   chosen per bit, not per byte: by the classes of the last
-//                 two bytes, the match's length and the partial byte,
-//                 262,144 sets of 64 bytes, 16 MiB. Each has its own
-//                 learning rate, which starts high and decays (mixer.hpp).
-//   a bias        a constant input, so each set learns an offset of its own.
-//   APM 1         keyed by the classes of the last two bytes as well as the
-//                 partial byte: 65,536 contexts, 4 MiB.
-// Order 6 is skipped: on enwik9 its table was worth 0.28% of the size and
-// cost 12% of the decoding time.
-//
-// A second layer: codec 8's additions, measured in docs/stages/
-// stage-10.md, section 1. One mixer sees every input with weights chosen
-// one way; mixers with weights chosen other ways see the same inputs
-// differently, and a final mixer learns which to trust where.
-//   two mixers    of the same inputs as the first: one with weight sets
-//                 chosen by a 12-bit hash of the last two bytes, 64 MiB,
-//                 one by the word's length class, the last byte's class
-//                 and the match's length, 6 MiB; both also by the partial
-//                 byte. They learn when the first mixer does.
-//   final mixer   of the three mixers' outputs, a weight set per partial
-//                 byte. It learns every bit the model codes.
-//   APM 3         keyed by a 12-bit hash of the last three bytes and the
-//                 partial byte, 66 MiB, averaged in with the other two.
-// These are the same size at every level.
-//
-// Runs: codec 9's additions, measured in docs/stages/stage-11.md. They put
-// codec 8's model in a quarter of its memory.
-//   run tables    every history table is a RunTable: a context that has
-//                 only gone one way is kept in a run entry of 30 bits
-//                 instead of a slot of 16 bytes, exactly (run_table.hpp).
-//   table sizes   each table its own size (table_bytes()), 1,232 MiB in all
-//                 at the largest level, 22, chosen on enwik8; the match
-//                 buffer a quarter of codec 8's.
-//   final mixer   its weight sets chosen, each bit, by the highest of
-//                 orders 3 to 7 whose run the nibble is still on, how
-//                 often that run was seen, and whether another order's run
-//                 is on its path too, as well as by the partial byte.
-//
-// Technique: this is the lpaq class of compressor, after Matt Mahoney's
-// lpaq1 (2007): bit-history states in checked nibble slots, read through
-// state maps, a match model and a word context, mixed and refined by
-// APMs. The component files say what each takes from it.
+// Technique: the lpaq class, after Matt Mahoney's lpaq1 (2007).
 #pragma once
 
 #include "model/always_inline.hpp"
@@ -157,14 +55,10 @@
 
 namespace cpress::model {
 
-// Word hashing. A letter is A to Z, a to z, or any byte of 128 or more, so
-// the bytes of a UTF-8 sequence are letters too. On each byte:
-//
+// Word hashing. A letter is A-Z, a-z or any byte of 128 or more, so UTF-8
+// counts. All arithmetic wraps.
 //   letter     word = (word + lowercase(byte) + 1) * kWordMultiplier
 //   otherwise  if word != 0: previous = word; word = 0
-//
-// The multipliers are odd 64-bit constants; any would do, and these are
-// the ones the design was measured with. All arithmetic wraps.
 namespace words {
 
 inline constexpr std::uint64_t kWordMultiplier = 0x100000001B3;  // the 64-bit FNV prime
@@ -249,18 +143,15 @@ public:
         return orders;
     }();
 
-    // Codec 6's shortcuts; see the top of this file. The values were chosen
-    // in the prototype (docs/stages/stage-8.md, section 2).
+    // Codec 6's shortcuts, tuned in the stage 8 prototype.
     static constexpr bool kShortcuts = Shortcuts;
     // The flag is consulted while a match has agreed this many bytes...
     static constexpr std::uint32_t kFlagMinLength = 12;
     // ...and coded if FlagModel gives the guess this p12 or more: 95%.
     static constexpr std::uint32_t kFlagGate = 3900;
-    // The APMs are skipped when the mixer's stretched output is beyond
-    // +-this: 5.9 units of ln odds, so the mixer is over 99.7% sure.
+    // The APMs are skipped when the mixer is over 99.7% sure.
     static constexpr std::int32_t kApmSkipStretch = 1500;
-    // The mixer does not learn from a bit it predicted within this, out of
-    // kProbOne.
+    // The mixer does not learn from a bit it missed by less than this.
     static constexpr std::uint32_t kMixerSkipError = 20;
 
     // Codec 7's classes; see the top of this file.
@@ -286,18 +177,14 @@ public:
     static constexpr std::size_t kTables = kOrderTables + 2 + (kClasses ? 2 : 0);
     static constexpr std::size_t kInputs = kTables + 1 + (kClasses ? 1 : 0);
 
-    // The level is log2 of the slots in each history table but order 1's.
-    // With runs, each table but orders 1 and 2 halves from its size at
-    // kMaxLevel (kRunTableMiB) for each level below it, and orders 1 and 2
-    // have their 2^level slots in a RunTable.
+    // The level is log2 of the slots in each history table. With runs, each
+    // table but orders 1 and 2 halves for each level below kMaxLevel.
     static constexpr int kMinLevel = 10;
     static constexpr int kMaxLevel = MaxLevel;
     static_assert(usable_slot_bits(3) > kMaxLevel, "only orders 1 and 2 are capped");
 
-    // The smallest level with 2^level >= size, within the two limits: about
-    // one slot per input byte in each table. With runs, the smallest whose
-    // tables but orders 1 and 2 hold two bytes per input byte or more: the
-    // word streams of e30, enwik8 and enwik9 get 17, 19 and 22.
+    // The smallest level giving about one slot per input byte; with runs,
+    // about two table bytes per input byte.
     [[nodiscard]] static constexpr int level_for_size(std::uint64_t size) noexcept {
         if constexpr (kRuns) {
             for (int level = kMinLevel; level < kMaxLevel; ++level) {
@@ -310,11 +197,8 @@ public:
         }
     }
 
-    // The match model's buffer holds as many bytes as one history table
-    // (2^level slots of 16), and its hash table has half as many entries as
-    // a history table has slots. With runs, the buffer is a quarter of
-    // that: four times as much saved 322 bytes on enwik9 (stage 11's
-    // brief), and a quarter cost 32,752 and freed 48 MiB.
+    // The match buffer is the size of one history table, a quarter of that
+    // with runs; its hash table has half a history table's slots.
     [[nodiscard]] static constexpr int match_buffer_bits(int level) noexcept {
         return kRuns ? level + 2 : level + 4;
     }
@@ -322,28 +206,20 @@ public:
         return level - 1;
     }
 
-    // log2 of the slots in history table `table` (the orders, then the rest)
-    // at `level`: the level, or less for an order with too few contexts to
-    // use that many.
-    //
-    // The order 2 cap, 2^22, binds from level 23, and changes no
-    // prediction there: at 2^22 slots, as at more, every order 2 key has a
-    // bucket with room for it and a check no other key there shares, so no
-    // slot is ever shared or evicted (mix9_test.cpp checks every key).
+    // log2 of the slots in table `table` at `level`: the level, capped for
+    // orders with too few contexts to fill it. The order 2 cap changes no
+    // prediction: every order 2 key keeps a slot of its own (mix9_test.cpp).
     [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
         if (table >= kOrderTables) return level;
         if (kRuns && kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
         return std::min(level, usable_slot_bits(kOrderOf[table]));
     }
 
-    // With runs: order 2 has at most 2^19 slots. On enwik8 at level 19, 2^22
-    // saved 29 bytes and 2^18 cost 273 (stage 11's brief).
+    // With runs, order 2 has at most 2^19 slots; more gains almost nothing.
     static constexpr int kRunOrder2SlotBits = 19;
 
-    // With runs: each table's MiB at kMaxLevel, but orders 1 and 2's: the
-    // orders 3 to 7, the word, the bigram, the long and the short classes.
-    // Eight times the best division found on enwik8 at level 19, 154 MiB
-    // (stage 11's brief, the design).
+    // With runs: each sized table's MiB at kMaxLevel (orders 3-7, word,
+    // bigram, long and short classes), tuned on enwik8.
     static constexpr std::array<std::uint64_t, 9> kRunTableMiB{64, 112, 216, 216, 216,
                                                                64, 192, 128, 24};
     static constexpr std::size_t kFirstSizedTable = 2;
@@ -432,15 +308,11 @@ public:
     }
 
     // The key of every history table in `context`, for the nibble `marker`
-    // names: the orders, word and bigram, and with classes the class tables.
+    // names.
     //
-    // Always inlined, for speed; plain `static constexpr` is the same
-    // function. MSVC kept it a call, which wrote the keys out eight bytes at
-    // a time, and its callers read them straight back sixteen bytes at a
-    // time: a read that spans two writes still on their way to the cache
-    // waits for both (a failed store forward). Inlined, codec 9 on 4 MB of
-    // enwik8 under MSVC had 39% fewer blocked reads and ran in 2% fewer
-    // cycles (VTune); GCC's code was no slower.
+    // Always inlined, for speed; plain `static constexpr` is the same. As a
+    // call, MSVC stored the keys narrow and read them back wide, which
+    // stalls (a failed store forward).
     [[nodiscard]] CPRESS_ALWAYS_INLINE static constexpr std::array<std::uint64_t, kTables>
     table_keys(const ByteContext& context, std::uint32_t marker) noexcept {
         std::array<std::uint64_t, kTables> keys{};
@@ -508,16 +380,12 @@ public:
         return (mixed + refined + (2 * refined_by_previous)) / 4;
     }
 
-    // Not inlined, on GCC and Clang. Once both coding loops also call
-    // prefetch_after(), GCC 13 inlines this into each of them, and on enwik8
-    // the larger loops ran about 10% slower each way than with a call here,
-    // even with every table in the cache (stage 4's brief, section 3). MSVC
-    // ignores the attribute; its loops were not slowed.
+    // Not inlined, for speed: inlined into both coding loops, GCC's loops
+    // ran about 10% slower. MSVC ignores the attribute.
     [[gnu::noinline]] void update(int bit) noexcept {
         assert(bit == 0 || bit == 1);
-        // The second APM's curves are 4 MiB, read at a place each bit moves,
-        // and the bit has just decided the next: fetch it now, an update's
-        // work before predict() reads it. A hint; it changes nothing.
+        // A hint: this bit decides where the second APM (4 MiB) is read
+        // next.
         by_previous_byte_.prefetch(next_previous_byte_context(bit));
         if constexpr (kClasses) prefetch_next_weight_set(bit);
         learn_mix(bit);
@@ -590,26 +458,14 @@ public:
         prefetch_after(match_.predicted_byte(0), match_.predicted_byte(1));
     }
 
-    // A hint for a decoder, after each bit it decodes: `bits` of the byte
-    // being decoded are known, 1 to 8, and the rest are not. Two lookups
-    // the encoder fetched a byte ahead wait on bits the decoder does not
-    // have yet: the second nibble's buckets, which depend on the first
-    // nibble, and the next byte's first, which depend on this byte. Each is
-    // fetched once only two candidates are left:
-    //
-    //   kSecondNibbleBits  the first nibble is one of two, so in every
-    //                      table the second nibble's bucket is one of two:
-    //                      both are fetched, a bit before select_slots()
-    //                      needs one.
-    //   kNextByteBits      the byte is one of two, and so are the next
-    //                      byte's first buckets and its match model entry:
-    //                      both are fetched, a bit before the byte ends.
-    //                      Not while a match runs: it has agreed with every
-    //                      bit so far, and prefetch_from_match() fetched
-    //                      for its guess at the byte boundary.
-    //
-    // Fetching the second nibble's four candidates, a bit earlier, was
-    // slower than fetching none. Changes nothing the model predicts.
+    // A hint for a decoder, after each bit: `bits` of the byte are known.
+    // Some lookups depend on bits not yet decoded; each is fetched once only
+    // two candidates are left:
+    //   kSecondNibbleBits  both possible second-nibble buckets of every table
+    //   kNextByteBits      both possible next bytes' first buckets and match
+    //                      entries; not while a match runs, since
+    //                      prefetch_from_match() fetched for its guess
+    // Fetching four candidates a bit earlier was slower than none.
     void prefetch_decoded(int bits) const noexcept {
         if (bits == kSecondNibbleBits) {
             for (const std::array<std::uint64_t, kTables>& keys : second_nibble_candidates()) {
@@ -648,13 +504,9 @@ public:
         return {next_context(context_, byte), next_context(context_, byte + 1)};
     }
 
-    // The predicted-byte flag, with shortcuts only; the calls and their
-    // order are the Flagging concept's (predictor.hpp).
-    //
-    // At a byte boundary: whether this byte starts with a flag. FlagModel
-    // weighs the match's guess while the match has agreed kFlagMinLength
-    // bytes or more, and the flag is coded if it gives the guess kFlagGate
-    // or more. If it is not coded, the byte's first slots are selected now.
+    // The predicted-byte flag, with shortcuts only (the Flagging concept,
+    // predictor.hpp). At a byte boundary: whether this byte starts with a
+    // flag. If not, its first slots are selected now.
     [[nodiscard]] bool offer_flag() noexcept
         requires kShortcuts
     {
@@ -743,30 +595,24 @@ private:
     static constexpr std::size_t kPartialByteContexts = kByteDone * (kClasses ? kClassPairs : 1);
     static constexpr std::size_t kPreviousByteContexts = std::size_t{256} * kByteDone;
 
-    // The second layer: two more mixers of the same inputs, one with a
-    // weight set per hash of the last two bytes, one per word length class,
-    // class of the last byte and match length class, both also per partial
-    // byte; a final mixer of the three mixers' outputs, per partial byte;
-    // and a third APM, per hash of the last three bytes and partial byte.
-    // Every mixer's rate decays, as codec 7's does.
+    // The second layer: two more mixers, by a hash of the last two bytes and
+    // by word length, last byte's class and match length; a final mixer of
+    // all three; a third APM by a hash of the last three bytes. All also by
+    // the partial byte, and every mixer's rate decays.
     static constexpr int kHashBits = 12;
     static constexpr std::size_t kHashes = std::size_t{1} << kHashBits;
     static constexpr std::uint32_t kWordLengthClasses = 6;
     static constexpr std::size_t kWordSets =
         std::size_t{kWordLengthClasses} * classes::kClassCount * MatchModel::kMixerContexts;
     static constexpr std::size_t kLayerInputs = 3;
-    // With runs, the final mixer has a weight set per partial byte for each
-    // run selection (run_selection()): none; or the order of the highest run
-    // of orders 3 to 7 on its path, its count's class, and whether another
-    // run is on its path too.
+    // With runs, the final mixer's sets are also chosen by run_selection().
     static constexpr std::size_t kRunOrders = kOrderTables - kFirstSizedTable;
     static constexpr std::size_t kRunCountClasses = 3;
     static constexpr std::size_t kRunSelections =
         kRuns ? 1 + (2 * kRunOrders * kRunCountClasses) : 1;
     static constexpr std::size_t kFinalSets = kRunSelections * kByteDone;
 
-    // The top kHashBits of the low 32 bits of `bytes` times an odd constant
-    // (2^32 over the golden ratio): the hash of the last two or three bytes.
+    // A kHashBits multiplicative hash of the low 32 bits of `bytes`.
     [[nodiscard]] static constexpr std::size_t hash_bytes(std::uint64_t bytes) noexcept {
         return (static_cast<std::uint32_t>(bytes) * 0x9E3779B1U) >> (32 - kHashBits);
     }
@@ -838,10 +684,8 @@ private:
         }
     }
 
-    // With classes: fetches the weight sets the bit after `bit` will select,
-    // and with a second layer its third APM's curve, if that bit is in this
-    // byte. The next byte's depend on the byte, so they are not known until
-    // push_byte(). A hint; it changes nothing.
+    // With classes, a hint: fetches the weight sets and third APM curve the
+    // next bit selects, if it is in this byte.
     void prefetch_next_weight_set(int bit) const noexcept {
         const std::uint32_t partial = (partial_ * 2) + static_cast<std::uint32_t>(bit);
         if (partial >= kByteDone) return;
@@ -871,10 +715,8 @@ private:
         return layer_.final_mixer.mix({stretch(first), stretch(by_order2), stretch(by_word)});
     }
 
-    // The second APM's context for the bit after `bit`: the partial byte
-    // with `bit` in it and the previous byte, or, if `bit` ends a byte, an
-    // empty partial byte and that byte. predict() computes the same context
-    // from the state update() leaves.
+    // The second APM's context for the bit after `bit`, as predict() will
+    // compute it.
     [[nodiscard]] std::size_t next_previous_byte_context(int bit) const noexcept {
         const std::uint32_t partial = (partial_ * 2) + static_cast<std::uint32_t>(bit);
         if (partial >= kByteDone) return 1 + (kByteDone * (partial - kByteDone));
@@ -921,12 +763,9 @@ private:
         if constexpr (kRuns) select_runs();
     }
 
-    // With runs: what each of orders 3 to 7 would make the selection for
-    // the nibble, 0 if it has no run (run_selection()). For speed: a run's
-    // count is fixed for the nibble, so it is classed here, once, and
-    // run_selection(), every bit, only asks which runs are still on their
-    // path. This and run_selection() without branches made codec 9 about
-    // 3% faster.
+    // With runs: each order's selection for this nibble, 0 without a run.
+    // For speed: a run's count is fixed for the nibble, so it is classed
+    // once here, and run_selection() only asks which runs are on path.
     void select_runs() noexcept
         requires kRuns
     {
@@ -937,19 +776,14 @@ private:
         }
     }
 
-    // With runs: the final mixer's weight sets for this bit. A run is on its
-    // path while the bits of the nibble so far are its, that is, while its
-    // state at the node is not 0. The selection is 0 if no run of orders 3
-    // to 7 is; otherwise it names the highest that is and the class of its
-    // count, and whether another is on its path too. Worth about 0.1% on enwik9,
-    // chosen on enwik8 (stage 11's brief).
+    // With runs: the final mixer's selection for this bit. 0 if no run of
+    // orders 3-7 is on its path (its state at the node is not 0); otherwise
+    // the highest one's order and count class, and whether another is too.
     [[nodiscard]] std::size_t run_selection() const noexcept
         requires kRuns
     {
-        // Without branches, for speed: whether a run is on its path changes
-        // from bit to bit, and is hard to predict. So `&` where `&&` would
-        // branch, and the selection is a conditional move: orders rise, so
-        // the last on its path is the highest.
+        // Branch-free, for speed: whether a run is on path is hard to
+        // predict. `&` for `&&`; orders rise, so the last on path is highest.
         std::size_t selection = 0;
         std::size_t on_path = 0;
         for (std::size_t order = 0; order < kRunOrders; ++order) {
@@ -1020,9 +854,7 @@ private:
     bool apms_skipped_ = false;              // whether the last predict() skipped the APMs
 };
 
-// Codec 3's model, frozen at v0.3; codec 5's, frozen at v1.1; codec 6's,
-// frozen at v1.2; codec 7's, frozen at v1.3; codec 8's, frozen at v1.4;
-// and codec 9's.
+// The frozen models of codecs 3, 5, 6, 7, 8 and 9.
 using Mix9 = ContextMix<6, 23>;
 using Mix10 = ContextMix<7, 25>;
 using Mix10Flag = ContextMix<7, 25, true>;

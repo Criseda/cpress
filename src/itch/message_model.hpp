@@ -1,43 +1,31 @@
 // MessageModel: codes one ITCH message, in either direction, as the
 // difference between each field and what the market so far leads the model
-// to expect.
+// to expect. Fields are coded in the order that best predicts each from the
+// ones before, not the wire order:
 //
-// A general-purpose compressor sees bytes. This model parses the message,
-// and codes it in the order that lets each field be predicted from the ones
-// before it, which is not the order on the wire:
+//   type      in the context of the last two types
+//   stock     its place in the stocks ordered by last use; trading comes in
+//             bursts, so it is usually small (about 6 bits against 9)
+//   order     for a message about an existing order: its place among the
+//             stock's live orders, newest first. That gives its shares,
+//             price and side, so a delete costs almost nothing
+//   the rest  tracking number, timestamp, then the type's own fields
 //
-//   type        a byte, in the context of the last two types
-//   stock       not its 16-bit locate, but its place in the list of stocks
-//               in order of last use. Trading comes in bursts, so the stock
-//               of a message was very often seen a moment ago, and a recent
-//               stock is a small number: about six bits where the locate in
-//               the context of the last two locates costs nine.
-//   order       for a message about an existing order (an execution, cancel,
-//               delete or replace): not its 64-bit reference, but its place
-//               among the stock's live orders, newest first. Then the order
-//               is known, and with it the shares, price and side the rest
-//               of the message is measured against. That is why a delete is
-//               cheap: once its order is found there is nothing left to say.
-//   the rest    tracking number, timestamp, then the type's own fields
+// Each field is a residual (residual.hpp) through the FieldCoder, with four
+// contexts; docs/stages/stage-5.md, section 5, has the table.
 //
-// Every field is coded through the FieldCoder as a residual (residual.hpp)
-// against an expectation, with four contexts. Section 5 of
-// docs/stages/stage-5.md has the table of them; the code below is that table.
+// Every coding function is written once, templated on the coder
+// (codec/two_way.hpp): it reads the field when encoding and writes it when
+// decoding. The market changes only after the whole message, in
+// Market::apply().
 //
-// One function, both directions. Every coding function here is a template
-// over the coder (codec/two_way.hpp) and written once: it reads a field
-// from the message when encoding, codes it, and writes it there when
-// decoding. The market is read while coding and changed only afterwards, by
-// Market::apply() on the complete message.
+// Nothing trusts a field: a bad expectation costs bits, and every locate,
+// place and length is checked or in range by construction. A crafted
+// archive can produce wrong bytes, which the checksum catches, but cannot
+// make the decoder misbehave.
 //
-// Nothing trusts a field. A wrong expectation costs bits; an order the
-// table does not hold is coded in full; a locate, a place or a length is
-// checked or cannot be out of range by construction. So any bytes framed as
-// a message can be coded, and a crafted archive can make a decoder produce
-// wrong bytes, which the checksum catches, but not misbehave.
-//
-// Memory: set by the level, kMinLevel to kMaxLevel, the log2 of the order
-// table's entries; see memory_bytes().
+// Memory: set by the level, log2 of the order table's entries; see
+// memory_bytes().
 #pragma once
 
 #include "codec/two_way.hpp"
@@ -57,14 +45,12 @@
 
 namespace cpress::itch {
 
-// Prices are in units of 1/10,000 dollar, and on the day the design was
-// measured on most moved by whole cents. A price that is measured against
-// another is coded as a number of cents and a remainder.
+// Prices are in 1/10,000 dollar and mostly move by whole cents, so a price
+// measured against another is coded as cents and a remainder.
 inline constexpr std::uint32_t kPriceStep = 100;
 
-// The ids of a field coded as a stepped residual: its quotient, and its
-// remainder, which is a nibble if the step is at most 16 and a byte
-// otherwise.
+// The ids of a stepped residual: its quotient, and its remainder, a nibble
+// if the step is at most 16, else a byte.
 struct SteppedField {
     NumberField quotient;
     Symbol remainder;
@@ -90,9 +76,8 @@ inline constexpr std::size_t kMessageKinds = 3;
     return adds_order(type) || names_order(type) || type == 'P' || type == 'I';
 }
 
-// Every symbol the model codes. Ids are dense: a symbol's id is its place
-// in the list make_symbols() builds, so the mixer and the APM have exactly
-// as many sets and curves as there are symbols.
+// Every symbol the model codes. A symbol's id is its place in
+// make_symbols()'s list, so ids are dense.
 struct Symbols {
     Symbol type;
     Symbol escaped_byte;
@@ -247,19 +232,16 @@ public:
     static constexpr int kMinLevel = 10;
     static constexpr int kMaxLevel = 23;
 
-    // Each history table has 2^min(level, kHistoryBits) slots. Larger
-    // tables gained 0.1% on the day file for four times the memory.
+    // Each history table has 2^min(level, kHistoryBits) slots; more barely helps.
     static constexpr int kHistoryBits = 20;
 
-    // An order is named by its place among its stock's live orders if that
-    // is below kMaxWalk, and by its reference otherwise. It bounds the work
-    // an order message can cost, in both directions, and a crafted archive
-    // cannot raise it. On the day file 0.11% of order messages are beyond it.
+    // An order is named by its place among its stock's live orders below
+    // kMaxWalk, and by its reference otherwise. This bounds the work per
+    // message, whatever the archive says.
     static constexpr std::uint32_t kMaxWalk = 4096;
 
-    // The smallest level with 8 * 2^level >= size, within the two limits. A
-    // message that adds an order is 38 bytes with its prefix, so below the
-    // largest level no more than one entry in five is ever in use.
+    // The smallest level with 8 * 2^level >= size, within the limits. An
+    // add-order message is 38 bytes, so at most one entry in five is used.
     [[nodiscard]] static constexpr int level_for_size(std::uint64_t size) noexcept {
         const std::uint64_t entries =
             (size / kBytesPerEntry) + (size % kBytesPerEntry != 0 ? 1 : 0);
@@ -277,9 +259,8 @@ public:
                Market::memory_bytes(level);
     }
 
-    // Allocates everything for `level`, in [kMinLevel, kMaxLevel]. Throws
-    // std::bad_alloc if there is no memory. `max_walk` is kMaxWalk except in
-    // tests.
+    // Allocates everything for `level`. Throws std::bad_alloc if there is no
+    // memory. `max_walk` is kMaxWalk except in tests.
     explicit MessageModel(int level, std::uint32_t max_walk = kMaxWalk)
         : fields_(history_bits(level), kSymbols.count), market_(level), max_walk_(max_walk) {
         assert(level >= kMinLevel && level <= kMaxLevel);
@@ -301,14 +282,10 @@ public:
     }
 
     // Codes the rest of a message whose type code_type() just coded.
-    // `message` is the whole message, as long as its type's layout says,
-    // with the type in its first byte; the rest is read when encoding and
-    // filled when decoding. Returns false if what was decoded cannot have
-    // come from the encoder: the archive is corrupt.
-    //
-    // Work per message is bounded whatever the bytes: one scan of the list
-    // of stocks, at most kLocates long, when encoding; one walk of at most
-    // max_walk orders; and a fixed number of symbols.
+    // `message` is the whole message, type in its first byte; read when
+    // encoding, filled when decoding. Returns false if the decoded message
+    // cannot have come from an encoder. Work per message is bounded: one
+    // scan of at most kLocates stocks, one walk of at most max_walk orders.
     template <codec::TwoWayCoder C>
     [[nodiscard]] bool code_message(C& coder, std::span<std::uint8_t> message) noexcept {
         const std::uint32_t type = message[0];
@@ -364,11 +341,9 @@ public:
         return byte;
     }
 
-    // The fewest bits code_type() and code_message() can code for a message
-    // of this layout: every number as expected, which is its length nibble
-    // alone, and every byte symbol in full. It mirrors the functions below,
-    // and message_model_test.cpp counts the bits they really code against
-    // it. It is what bounds how far a payload can expand (codec/messages.hpp).
+    // The fewest bits a message of this layout can cost: every number as
+    // expected, every byte in full. It mirrors the functions below
+    // (message_model_test.cpp checks), and bounds a payload's expansion.
     [[nodiscard]] static constexpr int min_coded_bits(const MessageLayout& layout) noexcept {
         constexpr int kNumber = kNibbleBits;                   // its length, 0
         constexpr int kReference = kNibbleBits + kNibbleBits;  // and a remainder below 16
@@ -416,9 +391,8 @@ private:
     static constexpr int kNibbleBits = 4;
     static constexpr int kByteBits = 8;
 
-    // The timestamp's top two coded bytes are predicted. Below them there
-    // is nothing to learn: modelling every byte measured 16.39 bits a
-    // timestamp against 16.38, and ran slower.
+    // Only the timestamp's top two coded bytes are predicted; below them
+    // there is nothing to learn.
     static constexpr int kTimestampModelledBytes = 2;
 
     // A locate is 16 bits wherever it came from.
@@ -426,9 +400,7 @@ private:
         return static_cast<std::uint16_t>(locate);
     }
 
-    // A place in the list of stocks as a context: itself if under 4, and
-    // otherwise its bit width, so that near and far are told apart without
-    // one context per place.
+    // A stock's place as a context: itself under 4, otherwise its bit width.
     [[nodiscard]] static constexpr std::uint32_t place_class(std::uint32_t place) noexcept {
         constexpr std::uint32_t kExact = 4;
         return place < kExact ? place : kExact + static_cast<std::uint32_t>(std::bit_width(place));
@@ -436,10 +408,9 @@ private:
 
     // ------------------------------------------------- one field, both ways
     //
-    // Each takes the field's ids, its bytes in the message, what the field
-    // is expected to be and its contexts; codes it; and returns its value.
-    // These four and code_stock() and code_order() are the only places that
-    // read a field to be coded or write a decoded one.
+    // Each codes one field against its expectation and contexts, and returns
+    // its value. With code_stock() and code_order(), the only places that
+    // read or write a field.
 
     template <codec::TwoWayCoder C>
     std::uint64_t code_wrapping(C& coder, NumberField symbols, std::span<std::uint8_t> bytes,
@@ -466,9 +437,8 @@ private:
         return value;
     }
 
-    // The remainder has the field's contexts and a prefix that says only
-    // whether the quotient was zero. A decoded remainder of `step` or more
-    // is one no encoder writes.
+    // The remainder's prefix says only whether the quotient was zero. A
+    // decoded remainder of `step` or more is one no encoder writes.
     template <codec::TwoWayCoder C>
     std::uint64_t code_stepped(C& coder, const SteppedField& symbols, std::span<std::uint8_t> bytes,
                                std::uint64_t expected, const Contexts& contexts) noexcept {
@@ -491,9 +461,8 @@ private:
         return value;
     }
 
-    // A field as it is, for text: one byte symbol per byte, each in the
-    // context of the bytes before it. Returns nothing: text predicts
-    // nothing else.
+    // A field as text: one byte symbol per byte, each in the context of the
+    // bytes before it.
     template <codec::TwoWayCoder C>
     void code_bytes(C& coder, BytesField symbols, std::span<std::uint8_t> bytes,
                     const Contexts& contexts) noexcept {
@@ -525,8 +494,6 @@ private:
     // ------------------------------------------------ every message's fields
 
     // The stock, as its place in the order of last use. Returns the place.
-    // When encoding, finding it is a scan of at most kLocates entries; the
-    // mean place is small.
     template <codec::TwoWayCoder C>
     std::uint32_t code_stock(C& coder, std::uint32_t type,
                              std::span<std::uint8_t> message) noexcept {
@@ -552,9 +519,8 @@ private:
     }
 
     // The order an order message names: its place among the stock's live
-    // orders, newest first, if that is under the limit, and otherwise the
-    // limit and then its reference in full. Fills `found`. Returns false
-    // for a decoded place beyond the limit, which no encoder writes.
+    // orders if under the limit, else the limit and its full reference.
+    // Fills `found`. Returns false for a place no encoder writes.
     template <codec::TwoWayCoder C>
     [[nodiscard]] bool code_order(C& coder, std::uint32_t type, std::uint16_t locate,
                                   std::span<std::uint8_t> message, Found& found) noexcept {
@@ -628,9 +594,8 @@ private:
                      {type, mix(type, counter), mix(type, market.last_type), locate});
     }
 
-    // A and F. The price has nothing good to be measured against: it is
-    // coded as it is, and its contexts find the handful of prices its stock
-    // is trading at.
+    // A and F. The price has nothing to be measured against: it is coded as
+    // is, and its contexts find the prices its stock trades at.
     template <codec::TwoWayCoder C>
     void code_add(C& coder, std::uint32_t type, std::uint16_t locate,
                   std::span<std::uint8_t> message) noexcept {
@@ -765,9 +730,8 @@ private:
                   {variation, locate, mix(locate, variation), 0});
     }
 
-    // Every other type: each field after the shared ones as its bytes, in
-    // the context of the same field in the last message of the type. They
-    // are 0.09% of the day file; a model for each would not show.
+    // Every other type (0.09% of the day file): each field as bytes, in the
+    // context of the same field in the last message of the type.
     template <codec::TwoWayCoder C>
     void code_other(C& coder, std::uint16_t locate, std::span<std::uint8_t> message) noexcept {
         const MessageLayout& layout = *layout_of(message[0]);

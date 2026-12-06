@@ -1,31 +1,18 @@
 // Apm, an adaptive probability map: refines a probability given a small
-// context. It predicts the bit again, from the mixer's prediction and where
-// in the data the coder is.
+// context. The mixer is right on average but biased in places; an APM
+// learns the correction as a curve per context, 33 points 128 apart in the
+// stretched domain:
 //
-// The mixer's output is right on average but biased in particular places:
-// it may be too sure in the middle of one byte and not sure enough at the
-// start of another. An APM learns the correction. For each context it holds
-// a curve from the input probability to the output probability, as 33
-// points spaced evenly in the stretched domain, 128 apart (kApmPoints,
-// kApmPointSpacing):
+//   point j   p16 at st = (j - 16) * 128
+//   initial   squash(st) * 16, the identity
+//   refine    interpolate between the two points around st
+//   update    the nearer point moves 1 / 2^kApmRate of the way to the bit
 //
-//   point j        p16 at st = (j - 16) * 128, for j = 0 to 32
-//   initial        squash(st) * 16, so a fresh curve maps a probability to
-//                  itself, within the error of interpolating between points
-//   refine         interpolate linearly between the two points around the
-//                  stretched input, and remember the nearer one
-//   update         the nearer point moves 1 / 2^kApmRate of the way to the bit
+// Memory: contexts * kPoints * 2 bytes, on large pages where granted.
 //
-// Fixed point: a point is a p16, P(1) out of 65536, in [0, 65535].
-//
-// Memory: contexts * kPoints * 2 bytes, through TableAllocator: a model's
-// second APM is 4 MiB, read at a place that changes with every byte.
-//
-// Technique: secondary symbol estimation (Mahoney, Data Compression
-// Explained, section 4.3.3). Thirty-three points at these places, these
-// initial values and a rate of 7 are the APM of Matt Mahoney's paq8l
-// (2007), which updates both points around the input. His lpaq1 (2007)
-// updates only the nearer one, as this does, but has 24 points.
+// Technique: secondary symbol estimation (Data Compression Explained,
+// section 4.3.3), with paq8l's points and rate, updating only the nearer
+// point as lpaq1 does.
 #pragma once
 
 #include "model/logistic.hpp"
@@ -58,9 +45,7 @@ inline constexpr std::int32_t kApmOffset = kApmCentre * kApmPointSpacing;
 inline constexpr std::int32_t kP16Max = 0xFFFF;
 inline constexpr int kP16ToP12 = 16 - kProbBits;
 
-// Every stretched value lands between two points of the curve: st +
-// kApmOffset is at least 0, and below the last point, so the point above it
-// is at most kApmPoints - 1.
+// Every stretched value lands between two points of the curve.
 static_assert(kApmOffset - kStretchMax >= 0);
 static_assert(kApmOffset + kStretchMax <
               static_cast<std::int32_t>(kApmPoints - 1) * kApmPointSpacing);
@@ -91,13 +76,8 @@ public:
     // Allocates `contexts` curves, each the identity. Throws std::bad_alloc
     // if there is no memory.
     //
-    // Every curve starts the same, so the first curve is written, and the
-    // filled part of the table is then doubled until it is full: a handful
-    // of block copies rather than one per context. A model holds 65,536
-    // curves and every decode builds one. Copied a curve at a time, they
-    // took 45 ms to build under ASan, most of the mutation test's time; this
-    // takes 5. Whatever `contexts` is, nothing is written past the table:
-    // the doubling copies only what the table already holds.
+    // For speed, the first curve is written and then doubled until the
+    // table is full, a handful of copies instead of one per context.
     explicit Apm(std::size_t contexts) : points_(contexts * kPoints) {
         assert(contexts > 0);
         const std::span<std::uint16_t> points(points_);
@@ -109,9 +89,7 @@ public:
     }
 
     // A probability refined in `context`, as a p12 in [kProbMin, kProbMax].
-    // The probability comes stretched, `st` in [-kStretchMax, kStretchMax],
-    // so that a caller refining one prediction in several maps stretches it
-    // once. Remembers the nearer point for update().
+    // Takes it stretched, so a caller with several maps stretches once.
     [[nodiscard]] std::uint32_t refine(std::int32_t st, std::size_t context) noexcept {
         assert(context < points_.size() / kPoints);
         assert(st >= -kStretchMax && st <= kStretchMax);
@@ -129,13 +107,8 @@ public:
         return std::clamp(p16 >> detail::kP16ToP12, kProbMin, kProbMax);
     }
 
-    // Learns `bit` at the point the last refine() found nearest.
-    //
-    // The step is a signed difference shifted right, which rounds towards
-    // minus infinity. Towards a 1 the difference d = 65535 - p is at least
-    // 0 and the step d >> kApmRate at most d, so p stays at most 65535.
-    // Towards a 0 the difference is -p and the step floor(-p / 2^kApmRate)
-    // is at least -p, so p stays at least 0.
+    // Learns `bit` at the point the last refine() found nearest. The step
+    // rounds towards minus infinity, which keeps p in [0, 65535] both ways.
     void update(int bit) noexcept {
         assert(bit == 0 || bit == 1);
         const std::int32_t target = bit != 0 ? detail::kP16Max : 0;
@@ -145,11 +118,9 @@ public:
         points_[nearest_] = static_cast<std::uint16_t>(next);
     }
 
-    // Starts loading the curve of `context` into the cache, for a refine()
-    // to come. A hint: it changes nothing in the map. Which two points
-    // refine() reads depends on a probability not yet known, so the whole
-    // curve is asked for: 66 bytes from an even address, so its first point
-    // and its last are on the only two cache lines it can touch.
+    // A hint: fetches the curve of `context` for a refine() to come. Which
+    // points are read is not yet known, so the whole curve is fetched: 66
+    // bytes at an even address, at most two cache lines.
     void prefetch(std::size_t context) const noexcept {
         assert(context < points_.size() / kPoints);
         const std::size_t first = context * kPoints;

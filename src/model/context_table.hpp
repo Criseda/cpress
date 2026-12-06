@@ -1,28 +1,18 @@
-// ContextTable: the model for one context order. It predicts each bit from
-// what followed the same last n bytes earlier in the input.
+// ContextTable: the model for one context order (codec 2). It predicts each
+// bit from what followed the same last n bytes earlier in the input.
 //
-// The table is an array of slots. A slot holds the predictions for one
-// half-byte (nibble) in one context: the fifteen nodes of the binary tree
-// over the nibble's four bits, numbered as Order0 numbers a whole byte
-// (node 1 is the first bit; node * 2 + bit is the next), plus entry 0, which
-// is unused and reserved for stage 3's collision detection. So a table is
-// looked up twice per byte, not eight times, and the four bits of a nibble
-// share one cache miss.
+// A slot holds one nibble's predictions in one context: the fifteen nodes
+// of the nibble's bit tree (node 1 the first bit; node * 2 + bit the next),
+// and an unused entry 0. So a table is looked up twice a byte, and a
+// nibble's four bits share one cache miss.
 //
-// A context is hashed straight to its slot. Nothing detects two contexts
-// landing on the same one: they share its counters, and each sees the
-// other's history as noise.
+// A context hashes straight to its slot, unchecked: two contexts on one slot
+// share its counters, and each sees the other as noise.
 //
-// Memory: 2^slot_bits slots of kSlotCounters * 2 = 32 bytes each. A slot is
-// half a cache line and, until stage 4 aligns the table, may straddle two.
+// Memory: 2^slot_bits slots of 32 bytes; a slot may straddle two cache lines.
 //
-// Update rule: the counter at the current node learns the bit; see
-// counter.hpp.
-//
-// Technique: one hashed slot per nibble is the layout of Matt Mahoney's
-// lpaq1, which keeps bit-history states where this keeps counters. The hash
-// is Fibonacci hashing: Knuth, The Art of Computer Programming, vol. 3,
-// section 6.4.
+// Technique: lpaq1's slot per nibble, with counters where it keeps
+// bit-history states; Fibonacci hashing (Knuth, TAOCP vol. 3, 6.4).
 #pragma once
 
 #include "model/counter.hpp"
@@ -40,9 +30,8 @@ namespace cpress::model {
 // 16 + the nibble, one of kNibbleDone to 2 * kNibbleDone - 1.
 inline constexpr std::uint32_t kNibbleDone = 16;
 
-// What a slot is for, beyond its context: 0 for the first nibble of a byte,
-// or, for the second, the node the first nibble ended on (16 + the high
-// nibble). It takes kMarkerBits.
+// What a slot is for, beyond its context: 0 for a byte's first nibble, or
+// for the second, the node the first ended on (16 + the high nibble).
 inline constexpr int kMarkerBits = 5;
 static_assert((2 * kNibbleDone) - 1 < (1U << kMarkerBits));
 
@@ -59,10 +48,8 @@ inline constexpr int kMaxOrder = (64 - kMarkerBits) / 8;
     return (context << kMarkerBits) | marker;
 }
 
-// log2 of the most slots a table of `order` can use. A context of n bytes
-// makes one key for its first nibble and one for each of the kNibbleDone
-// markers of its second, so (1 + kNibbleDone) * 256^n keys. A table twice
-// that size, rounded up to a power of two, already has room for them all.
+// log2 of the most slots a table of `order` can use: twice its
+// (1 + kNibbleDone) * 256^order keys, rounded up to a power of two.
 [[nodiscard]] constexpr int usable_slot_bits(int order) noexcept {
     assert(order >= 1 && order <= kMaxOrder);
     constexpr std::uint64_t kKeysPerContext = 1 + kNibbleDone;
@@ -73,9 +60,8 @@ inline constexpr int kMaxOrder = (64 - kMarkerBits) / 8;
 static_assert(usable_slot_bits(1) == 14);
 static_assert(usable_slot_bits(2) == 22);
 
-// 2^64 divided by the golden ratio. Multiplying by it and keeping the top
-// bits spreads keys that differ only in their low bits, as neighbouring
-// contexts do, across the whole table.
+// 2^64 over the golden ratio: multiplying and keeping the top bits spreads
+// neighbouring keys across the whole table.
 inline constexpr std::uint64_t kHashMultiplier = 0x9E3779B97F4A7C15;
 
 class ContextTable {

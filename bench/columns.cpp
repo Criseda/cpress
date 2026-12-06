@@ -1,31 +1,24 @@
 // cpress-columns: splits a file of ITCH 5.0 messages into columns, one field
-// of one message type each, for the fair baseline of stage 5: what a
-// careful engineer does without writing a model. bench/baselines.sh
-// compresses every column with zstd and adds up the best of each.
+// of one type each, for stage 5's baseline: what a careful engineer does
+// without a model. bench/baselines.sh compresses each column with zstd.
 //
 //   cpress-columns --count FILE          each type's messages and bytes
 //   cpress-columns --list FILE           the names of FILE's columns
 //   cpress-columns --column NAME FILE    one column, to standard output
 //   cpress-columns --head N FILE OUT     the first N messages of FILE, to OUT
 //
-// A column's name is its source and its encoding:
+// Column names:
+//   type.raw          every message's type, a byte each
+//   T.field.raw       a field of type T's messages, as its bytes
+//   T.field.delta     its difference from the previous message of the type,
+//                     same width, big-endian, wrapping
+//   T.field.dvar      the same, zigzagged, as a LEB128 varint
+//   all.FIELD.*       a shared field (stock_locate, tracking_number,
+//                     timestamp) across all types, in the three encodings
 //
-//   type.raw          the type of every message, a byte each
-//   T.field.raw       a field of the messages of type T, as its bytes
-//   T.field.delta     the field's difference from its value in the previous
-//                     message of the type: same width, big-endian, wrapping
-//   T.field.dvar      the same difference, zigzagged, as a LEB128 varint
-//   all.FIELD.*       one of the three fields every type starts with
-//                     (stock_locate, tracking_number, timestamp), across
-//                     all types in file order, in the three encodings
-//
-// Text fields have only the raw encoding. The length prefixes are in no
-// column: the type implies them. A file with anything in it that is not an
-// ITCH 5.0 message is refused.
-//
-// A column goes to standard output, never to a file: the columns of a day
-// are three times its 8.25 GB, and a pipe into the compressor needs no disk
-// at all. The cost is a pass over the file for each column.
+// Text fields are raw only. Input that is not all ITCH 5.0 is refused.
+// Columns go to standard output: a day's columns are three times its size,
+// and a pipe needs no disk.
 #include "cpress/cpress.hpp"
 #include "itch/residual.hpp"
 #include "itch/schema.hpp"
