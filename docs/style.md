@@ -60,6 +60,10 @@ bits, not `p`.
   measurement demands a trick, a comment names it and says why.
 - **Nothing dead.** No commented-out code, unused parameters or stale
   `TODO`s. Git remembers.
+- **The newest model reads on its own.** A reader learns the current
+  codec without meeting the history of the ones before it. A flag that
+  switches an older codec's behaviour inside a shared model is a sign to
+  stop: freeze the older codec's code instead (Format stability).
 
 ## Language rules
 
@@ -134,6 +138,38 @@ bits, not `p`.
   before and after numbers in the commit message.
 - Prefer the simple version until a measurement says otherwise.
 
+### Same speed
+
+This applies to code that runs while coding: the model, the coder, the
+codec loops and the word transform. A change elsewhere, or to comments
+only, needs none of it.
+
+Such a change that says it costs no speed, a restructuring above all,
+proves it in one of two ways:
+
+1. **The same machine code.** Disassemble the hot paths before and after
+   (each codec's coding loops and anything they call that is not
+   inlined), with addresses and symbol names masked, under MSVC and GCC.
+   Code identical under both compilers is the same speed, and nothing
+   more is needed. Identical under one compiler only proves that one.
+2. **A timing,** wherever the code differs. `cpress-bench` on a quiet
+   machine, on the 30 MB slice, interleaved with the commit before, the
+   fastest of three runs each way, for each codec whose code differs and
+   each compiler it differs under.
+   - Within 1% of the commit before: the same speed. 1% is what this
+     machine can resolve: the fastest of three repeats to about that.
+   - More than 1% slower: run both again, five times each, interleaved,
+     once. If the fastest of five is still more than 1% slower, it is
+     slower. There is no third round.
+
+callgrind can fail a change but never pass one. It counts instructions,
+and cpress's time is mostly memory: a change to layout or access order
+can leave the count unchanged and still be slower, and it runs on Linux
+only, so it says nothing of MSVC. A rise in the count is a reason to
+rework before timing.
+
+A change that is slower is reworked or dropped.
+
 ## Comments
 
 - Each file opens with one or two lines saying what it is for.
@@ -143,6 +179,9 @@ bits, not `p`.
 - Keep comments short; readers skim. Derivations, design history and
   measurements belong in `docs/write-up.md` and commit messages. An
   optimisation says that it is one and gives the plain form, not its numbers.
+- Where the reason takes more than a line or two, the write-up explains it
+  and the comment names the section, by its heading:
+  `// Why: docs/write-up.md, "How words5 works", APMs.`
 - A comment is part of the code. It changes in the same commit as the code
   it describes; a comment that is no longer true is a bug.
 - A bound or figure in a comment says which constant it follows from, so it
@@ -211,6 +250,26 @@ not made.
   the tag on, its id and its output are permanent.
 - After that, a change to a model's predictions is a new codec id, never an
   edit to an existing one.
+- What is frozen is the output, not the code. Code may be refactored while
+  every codec's output is unchanged: the golden tests, and every checksum
+  in `docs/checksums.md`. The golden archives are small and never reach
+  the large tables, so they alone are not enough.
+- **A new codec starts as a copy of the newest model,** in a file of its
+  own, never as a flag in it. Once the new codec is tagged, the model it
+  was copied from moves to `src/model/frozen/` unchanged, beside the
+  older ones. So the newest model is always the one outside `frozen/`,
+  and it reads on its own.
+- Frozen code opens with a header saying it is frozen, which codecs it
+  serves and which model to read instead. It changes only to follow a
+  shared component's interface, never to improve it. Keeping it is not
+  the duplication hard rule 1 forbids: that is between the compressor
+  and the decompressor.
+- **Frozen models still use live components** (`Mixer`, `Apm`,
+  `HistoryTable`, `RunTable` and the rest). A change to a component that
+  any frozen model uses needs every checksum in `docs/checksums.md`, not
+  just the golden tests, and Same speed for every codec that uses it. A
+  new codec that needs a component to behave differently gets a new
+  component, not a flag in the old one.
 - The header layout is permanent from the first tag.
 
 ## Commits
@@ -250,3 +309,5 @@ Clear:
 10. Is anything checked at run time, or only stated in a comment, that a
     `static_assert` could prove?
 11. Is there a simpler way to write it that says the same thing?
+12. Can the newest codec's model be read without knowing the older ones?
+    Did this change add a flag or branch to a shared model for one codec?

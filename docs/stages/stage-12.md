@@ -1,0 +1,208 @@
+# Stage 12 brief: readability, codec 9 on its own
+
+Stages 7 to 11 each added a codec by adding a flag to one shared model.
+Every step was sound, and the result is hard to read: to follow codec 9 a
+reader has to work out which of the model's branches are live, and step
+over codecs 3 and 5 to 8 on the way. The file tells the story of how the
+model grew, not how the current one works.
+
+This stage changes no archive and slows nothing. It restructures the code
+so that the newest model reads on its own, and it is the first stage run
+under the rules step 0 added (CLAUDE.md, Working style; `docs/style.md`,
+Same speed and Format stability).
+
+**Exit sentence:** a reader follows codec 9 from top to bottom without
+knowing that codecs 3 to 8 exist.
+
+**Exit numbers:**
+
+- Every archive byte for byte as on `main` at the start of the stage.
+- Every codec as fast as on `main`, each way, under MSVC and GCC: the same
+  machine code, or timings within 1%, this machine's resolution (Same
+  speed in `docs/style.md`).
+- The decompressor the Large Text Compression Benchmark counts no larger
+  than 88,865 bytes zipped; expected smaller.
+
+## What is known
+
+Measured on `main` at `6cf50f7`, 6 December 2026.
+
+**`src/model/mix9.hpp`, 875 lines,** is the model of codecs 3 and 5 to 9:
+one class, `ContextMix`, with seven template parameters (`Orders`,
+`MaxLevel`, `Shortcuts`, `Classes`, `SkippedOrder`, `Layered`, `Runs`) and
+about 40 places where a flag switches code (`if constexpr`, `requires`,
+and flag-dependent constants). `predict()` alone is shaped by three flags.
+
+**The names do not match.** The aliases are `Mix9`, `Mix10`, `Mix10Flag`,
+`Mix11`, `Mix12` and `Mix13`; the codecs are `mix9`, `words`, `words2`,
+`words3`, `words4` and `words5`. Codec 9's model is `Mix13`.
+
+**The benchmark's zip** (`CPRESS_TEXT_ONLY`) holds every text codec,
+because they share the template: 88,865 bytes at `6cf50f7`, built and
+checked by GCC 13.3 and MSVC 19.51. `mix9.hpp` alone zips to 10,433 bytes.
+Decoding `enwik9` needs codec 9 only.
+
+**What pins the output.** A golden archive per frozen codec
+(`tests/golden_test.cpp`), all at small levels, and these checksums of
+large archives:
+
+| File | Codec | Bytes | CRC-32 |
+|---|---|---|---|
+| `enwik8` | `words` | 18,846,644 | `c9cce0c7` |
+| `enwik8` | `words2` | 18,838,765 | `e03abb2b` |
+| `enwik8` | `words3` | 18,033,918 | `301972c0` |
+| `enwik8` | `words4` | 17,880,631 | `e92ee2d1` |
+| `enwik8` | `words5` | 18,239,580 | `d733b096` |
+| `enwik9` | `words5` | 143,931,048 | `53196dfa` |
+
+`mix9`'s `enwik8` checksum was not recorded before this stage. Step 0
+recorded every codec's, 1 to 9, at `6cf50f7` in `docs/checksums.md`,
+which hard rule 5 now points at; the five above matched.
+
+**Smaller slips** against `docs/style.md` (every number with a meaning has
+a name):
+
+- `(mixed + refined + (2 * refined_by_previous)) / 4` in `predict()`:
+  the blend's weights are unnamed.
+- `0x9E3779B1U` in `mix9.hpp`, the 32-bit golden-ratio multiplier, beside
+  the named 64-bit `kHashMultiplier` in `context_table.hpp`.
+
+**Other files a stranger finds long:** `run_table.hpp` (690 lines),
+`word_transform.cpp` (589), `codecs.cpp` (387, with the registry gated by
+`#ifndef` in four places), `bitwise.hpp` (353). Whether they are hard to
+read, and not just long, is 12a's to say.
+
+## The choice
+
+| | Approach | For | Against |
+|---|---|---|---|
+| A | **Freeze the old models as code.** Codec 9 gets a class of its own with no flags; the flagged template moves to `src/model/frozen/` for codecs 3 and 5 to 8, with one deliberate edit: `Runs` and the code only it reaches removed | Codec 9 reads straight through; the frozen code is never read to learn the design; their template only loses code that was already compiled out, so their machine code should not move (the disassembly check confirms it) | The orchestration of predict and update, a few hundred lines, exists twice in the repository |
+| B | **Compose the model from parts** chosen per codec (inputs, mixing, refinement) | One copy | Template machinery in place of flags; harder to read, and each policy boundary is a new chance for the compiler to lay code out differently |
+| C | **Leave the code, document it better** | No risk | The structure is the problem; comments cannot fix it |
+
+**Recommended: A.** The duplicate is frozen, so it is never edited
+twice, and it stays out of the benchmark's zip (12c), so the zip shrinks.
+The components it is built from (`RunTable`, `Mixer`,
+`Apm`, `MatchModel`, `FlagModel`, the byte classes, the word hashing) stay
+shared: a fix to one lands once.
+
+## Scope
+
+**12a. Audit and baseline.** Before any code moves:
+
+- Check `docs/checksums.md` against `main`, and add any archive a
+  later step needs that it lacks.
+- Build the disassembly baseline: the hot paths of every text codec under
+  MSVC and GCC, masked as Same speed describes, with the script that makes
+  it kept under `bench/` so every later step runs the same comparison.
+- Read the repository for structure that is hard to follow, not only
+  long, and list each finding here with a proposed fix. The owner picks
+  which are in scope; the rest are recorded and left.
+
+**12b. Codec 9 on its own** (approach A):
+
+```
+src/model/word_hash.hpp          the word hashing, out of mix9.hpp; shared
+src/model/words5_model.hpp       Words5Model: codec 9's model, no flags
+src/model/frozen/context_mix.hpp ContextMix without Runs: codecs 3, 5 to 8
+```
+
+- The frozen file arrives in two commits, so review can see the one
+  edit: first `mix9.hpp` moved as it is (git shows a pure rename), then
+  `Runs` removed with the code only it reaches. That edit is deliberate,
+  and the only one: nothing else in the frozen file changes. The
+  disassembly check then shows codecs 3 and 5 to 8 unchanged; the one
+  risk is layout, since a zero-length `std::array` member goes with it.
+
+- `Words5Model` keeps `Mix13`'s members in the same order, with the same
+  types, the same inlining attributes and the same function boundaries,
+  so that it compiles to the same code. It reads interface first: what
+  it predicts from, `predict()`, `update()`, the lookahead, then sizes and
+  data.
+- The frozen file opens by saying it is frozen, which codecs it serves,
+  and that `words5_model.hpp` is the model to read.
+- The aliases take the codecs' names: `frozen::Mix9Model`, `WordsModel`,
+  `Words2Model`, `Words3Model`, `Words4Model`.
+- `mix9_test.cpp`'s tests of `Mix13` move to a `words5_model_test.cpp`;
+  the rest stay with the frozen model.
+- The literals above are named, in `Words5Model` only; the frozen model
+  keeps them as they were.
+- After this stage, codec 10 starts as a copy of `words5_model.hpp`, and
+  at its tag `Words5Model` moves to `frozen/` unchanged (Format
+  stability in `docs/style.md`).
+
+**12c. The benchmark's build, codec 9 only.** The define that trims the
+build keeps codecs 0 and 9 and is renamed for what it builds
+(`CPRESS_WORDS5_ONLY`; `CPRESS_TEXT_ONLY` would no longer be true). The
+zip leaves out `frozen/`, and every header codec 9 does not include. CI
+builds it on one compiler so it cannot rot. Measured: the zip's size, a
+GCC build from the zip restoring `enwik9` exactly.
+
+**12d. The findings the owner picked in 12a,** each under the same
+rules: same bytes, same speed.
+
+**12e. The write-up: "How `words5` works".** One section describing codec
+9 as it is, part by part, in the order the code runs, with each part's
+worth taken from the appendix. The model's comments name its headings
+where the reason takes more than a line or two. Sections 1 to 6 keep
+telling the story of how it was built.
+
+Out of scope:
+
+- Any change to any archive, and any new codec.
+- Speed work: this stage takes no speed-up it finds, but records it as an
+  issue. A restructuring that happens to be faster is welcome and is
+  reported.
+- The archive format and the public API.
+- Sending anything to the benchmark. That is the owner's.
+
+## Verification
+
+Every pull request of the stage, before review:
+
+1. **Bytes.** `ctest` (the golden archives); `enwik8` with every text
+   codec against `docs/checksums.md`; `enwik9` with `words5` at the last pull
+   request of 12b and of the stage.
+2. **Speed,** by Same speed in `docs/style.md`: the disassembly against
+   12a's baseline under MSVC and GCC; for each codec and compiler where
+   it differs, a quiet-machine timing, within 1% or reworked. callgrind
+   may reject a change early, never accept one.
+3. **The usual:** no warnings on MSVC and GCC or Clang, clang-format, CI
+   green, clang-tidy at the end of the stage.
+
+The last timing of the stage, on a quiet machine, gives the README its
+`enwik9` speeds and the benchmark email its times.
+
+## Files
+
+```
+docs/stages/stage-12.md          this brief
+docs/checksums.md                the output baseline (step 0)
+src/model/word_hash.hpp          new; from mix9.hpp
+src/model/words5_model.hpp       new; codec 9's model
+src/model/frozen/context_mix.hpp mix9.hpp, less Runs, moved
+src/model/mix9.hpp               removed
+src/codecs.cpp                   codec 9 on Words5Model; the renamed define
+tests/words5_model_test.cpp      new; from mix9_test.cpp
+bench/                           the disassembly comparison
+docs/write-up.md                 "How words5 works"
+.github/workflows/ci.yml         the benchmark's build
+```
+
+## Exit criteria
+
+- [ ] 12a: baseline recorded; audit findings listed here, the owner's
+      picks marked.
+- [ ] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
+      archive unchanged; the same speed shown for every text codec.
+- [ ] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
+      no larger than 88,865 bytes, size recorded; `enwik9` restored
+      exactly from a GCC build of it.
+- [ ] 12d: the picked findings done, under the same rules.
+- [ ] 12e: "How `words5` works" in the write-up, linked from the code.
+- [ ] The exit sentence, checked by a review of `words5_model.hpp` alone.
+- [ ] A quiet-machine timing of every text codec against `6cf50f7`,
+      MSVC and GCC, each way: none more than 1% slower by Same speed's
+      rounds.
+- [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated; tag
+      `v1.6`.

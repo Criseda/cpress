@@ -297,6 +297,20 @@ it peaks at 5,840 MB, and drt|lpaq9m, 0.60% larger, at 1,542.
   Done in #34.
 - Tag `v1.5`. Done; codec 9 is frozen there.
 
+## Stage 12: readability (brief written)
+
+Codec 9 in a model of its own, readable without codecs 3 to 8; their
+model frozen as code. No archive changes and nothing slower: the same
+machine code, or timings that show it. The benchmark's decompressor holds
+codec 9 only, so its zip shrinks. Brief:
+[docs/stages/stage-12.md](stages/stage-12.md).
+
+- A reader follows codec 9 from top to bottom without knowing codecs 3
+  to 8 exist.
+- Every archive unchanged; every codec as fast each way, MSVC and GCC.
+- The benchmark's zip no larger than 88,865 bytes.
+- Tag `v1.6`.
+
 ## After 1.0
 
 Only if the classical design is finished and written up:

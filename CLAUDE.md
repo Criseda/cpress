@@ -50,13 +50,18 @@ build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
 ## Hard rules
 
 1. Compressor and decompressor share one predictor. Never duplicate model
-   logic between the two directions.
+   logic between the two directions. (A frozen codec keeping frozen code of
+   its own is not this; see Format stability in `docs/style.md`.)
 2. No floating point in model or coder code. Decoding must be bit-identical
    across compilers and platforms.
 3. The per-bit loop does not allocate, throw, or make virtual calls.
 4. Everything read from an archive is untrusted input.
 5. Once a stage is tagged, its codec ids and their output are permanent.
-   Changed predictions after that mean a new codec id.
+   Changed predictions after that mean a new codec id. The output is
+   frozen, not the code: code may be refactored while every codec's output
+   is unchanged, shown by the golden tests and by the checksums on real
+   data in `docs/checksums.md`. The golden archives are small and do not
+   reach the large tables; passing them alone proves little.
 6. Standard library only. No new dependencies.
 
 ## Definition of done for a change
@@ -67,17 +72,26 @@ build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
 - Reads cleanly from top to bottom, and every comment is true of the code as
   it now stands. Run the review checklist in `docs/style.md`.
 - If it claims a size or speed result, the `cpress-bench` numbers are in the
-  commit message. Measure what the claim needs and no more: sizes once per
-  change to the predictions, baselines once per file and tool version,
-  speeds on a quiet machine and a slice. See Measurement in `docs/style.md`.
+  commit message. A change to code that runs while coding (the model,
+  coder, codec loops, word transform) that claims no speed change shows
+  that too: the same machine code, or the numbers. Measure what the claim needs and no
+  more: sizes once per change to the predictions, baselines once per file
+  and tool version, speeds on a quiet machine and a slice. See Measurement in `docs/style.md`.
 - README and `cpress.hpp` updated if the format or roadmap changed.
 
 ## Working style
 
 - A pull request lands as a few commits, ideally one. Do not split work into
   many small commits.
-- Do not start the next roadmap stage, restructure existing code, or change
-  the archive format unless asked.
+- Do not start the next roadmap stage or change the archive format unless
+  asked.
+- Restructuring for readability is welcome, and is part of finishing a
+  stage: if a change leaves a file harder to read as a whole, fix the
+  structure rather than add one more flag or branch. A restructuring
+  changes no archive (golden tests and `docs/checksums.md`) and slows
+  nothing (Same speed in `docs/style.md`). A new codec starts as a copy
+  of the newest model, never as a flag in it (Format stability in
+  `docs/style.md`). Say what you plan to restructure before doing it.
 - When a design choice has a real trade-off, state it and the recommendation
   before writing code.
 - If a brief turns out to be wrong, amend it in the same commit as the code
