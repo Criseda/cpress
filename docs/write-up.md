@@ -73,9 +73,10 @@ machine, and how. Every number about another program cites its source.
 4. [Waiting for memory](#4-waiting-for-memory)
 5. [Understanding the data](#5-understanding-the-data)
 6. [Understanding words](#6-understanding-words)
-7. [Where cpress sits](#7-where-cpress-sits)
-8. [Why it can be trusted](#8-why-it-can-be-trusted)
-9. [What is left](#9-what-is-left)
+7. [How `words5` works](#7-how-words5-works)
+8. [Where cpress sits](#8-where-cpress-sits)
+9. [Why it can be trusted](#9-why-it-can-be-trusted)
+10. [What is left](#10-what-is-left)
 - [Words used in this document](#words-used-in-this-document)
 - [Appendix: the measurements](#appendix-the-measurements)
 - [References](#references)
@@ -121,7 +122,8 @@ archive holds no copy of the model: each side builds its own.
 
 Sections 1 to 3 take these parts in turn. Section 4 is about speed.
 Sections 5 and 6 give the model a better view of the data, which is where
-the largest gains came from.
+the largest gains came from. Section 7 describes the default codec, part
+by part, as it is now.
 
 ## 1. Compression is prediction
 
@@ -182,7 +184,7 @@ build it as they go, from nothing. That puts one hard rule on the code.
 The compressor and the decompressor must compute exactly the same
 probability for every bit, on every machine, or the archive is garbage. So
 the model uses no floating point anywhere; every probability and weight is
-a fixed-point integer (section 8).
+a fixed-point integer (section 9).
 
 **The same idea as a language model.** A large language model is trained
 to predict the next piece of text, and its training lowers the average of
@@ -190,7 +192,7 @@ to predict the next piece of text, and its training lowers the average of
 another unit. So any such model, put in front of an arithmetic coder, is
 a compressor, and a better predictor makes a smaller file. cpress differs
 in what does the predicting: many small models that learn from the file
-itself, in place of one large network trained in advance. Section 7 says
+itself, in place of one large network trained in advance. Section 8 says
 why that matters.
 
 **The simplest model** looks at nothing before the current byte. It
@@ -722,7 +724,177 @@ stage 7's record without changing a byte (appendix, stage 8). The gain in
 time grows with the file, as the share of bytes a long match predicts
 does: a quarter of `enwik9`'s word stream, an eighth of `enwik8`'s.
 
-## 7. Where cpress sits
+## 7. How `words5` works
+
+Sections 1 to 6 tell how cpress was built. This one describes the
+codec it uses by default, `words5`, codec 9, as it is now, in the order
+its code runs: once a file, once a byte, once a nibble and once a bit.
+Its model is one file, `src/model/words5_model.hpp`, and the loop that
+drives it is `src/codec/bitwise.hpp`. It makes `enwik8` 18,239,580 bytes
+and `enwik9` 143,931,048, in at most 1,460 MiB.
+
+Each part's worth below is what it gained when it was added, in the
+codec of its day, as the appendix and the stage briefs record. Parts
+overlap, so their worths do not add up.
+
+### Once a file: the transform and the level
+
+**The word transform** (section 6) turns the input into the stream the
+model codes: the dictionary, then the text with each frequent word
+replaced by a code of one to three bytes. With `mix9` behind it, it made
+`enwik8` 3.25% smaller, and it shortens `enwik9` to 62% of its length,
+so the model does 38% less work.
+
+**The level** sets the model's memory from the stream's size: the
+smallest level, from 10 to 22, that gives about two bytes of table for
+each byte of the stream. `enwik8` gets level 19 and `enwik9` level 22.
+At 22 the tables but orders 1 and 2 have 1,232 MiB, sized one by one:
+64 for order 3, 112 for order 4, 216 each for orders 5 to 7, 64 for the
+word, 192 for the bigram and 128 and 24 for the two class contexts.
+Each level below halves every one. Orders 1 and 2 have too few contexts
+to fill more: a quarter of a MiB and at most 8.
+
+### Once a byte: the flag
+
+While the match model has agreed with the stream for 12 bytes or more,
+a byte can be coded as one decision, "the byte is the match's guess"
+(`offer_flag`). A small model of its own predicts that decision, and the
+flag is coded only when it is 95% sure or more. A hit is the whole byte:
+it joins the context and nothing else learns it. A miss rules the guess
+out, so once seven of the byte's bits agree with it the eighth is
+certain, and is not coded (`forced_bit`). The flag came in `words2`:
+0.27% smaller on `enwik9`, and 18% faster compressing and 14%
+decompressing, since a quarter of `enwik9`'s stream lies in long
+matches.
+
+### Once a nibble: eleven tables
+
+The model predicts from eleven contexts, each a table:
+- **orders 1 to 7**: the last one to seven bytes;
+- **the word** being spelled, and **the bigram**, that word with the
+  word before it;
+- **the long and short class contexts**: the last 12 and the last 6 bytes,
+  each reduced to one of 16 classes (space, digit, lower case, a
+  transform code, a full stop and so on), which see the shape of the
+  text where the bytes are too many to have been seen together.
+
+Each context and the nibble about to be coded give a key
+(`table_keys`), and each table selects the key's slot for the nibble
+(`select_slots`): the fifteen bit-history states of section 3, one at
+each node of the nibble's tree, so a table is read twice a byte, not
+eight times.
+
+**Run tables.** Most contexts in a large file have only ever gone one
+way. A `RunTable` keeps such a context as a *run*, which way and how
+often, in 30 bits, where a slot takes 16 bytes. A 64-byte line holds
+four ways, each a slot or a group of four runs, and a key's slot and
+runs share the line, so one fetch finds either. A run is exact: unpacked into a scratch
+slot, it predicts what a slot would have. When the nibble leaves the
+run's path, the context gets a slot. Once a nibble, `select_runs` notes
+for orders 3 to 7 which run each is on and how often it has been seen.
+
+What they are worth:
+- bit histories and checked slots, against stage 2's counters: 3.4%
+  (`mix9`);
+- the word contexts: 3.4%, and the word before alone 1.6% (`mix9`);
+- the class contexts: 1.95% for the long one and 0.54% more for the
+  short (`words3`'s prototype, on the first 30 MB of `enwik8`);
+- orders 6 and 7: without them `enwik9` is 1.69% larger, 0.74% without
+  order 7 alone (`words3`'s prototype);
+- runs: 1.72% smaller than slots alone in the same memory, about what a
+  doubling of the slots buys (`words5`'s prototype). With them `words5`
+  is 0.60% larger than `words4` on `enwik9` in a quarter of the memory.
+
+### Once a bit: thirteen predictions
+
+`predict` turns each table's state at the current node into a
+probability through the table's **state map**, and stretches it. Two
+inputs join the eleven: the match model's, which bets on the bit the
+last occurrence of the recent bytes had there, more strongly the longer
+the match; and a **bias**, a constant, which lets the mixer shift its
+answer where all the inputs are off the same way. Without the match
+model, and the weight sets it helps choose, `mix9` was 3.2% larger; the
+bias made `words3`'s prototype 0.18% smaller.
+
+### Once a bit: two layers of mixing
+
+**The first mixer** weighs the thirteen with one of 262,144 weight
+sets, chosen each bit by the classes of the last two bytes, how long the
+match has run and the bits of the byte so far. With that many sets, most
+see few updates, so each learns fast at first: its rate starts at 13.6
+times the base and decays to the base over 202 updates.
+
+**Two more mixers** weigh the same thirteen inputs, one choosing its
+weights by a hash of the last two bytes, one by the word's length, the
+last byte's class and the match. Those three are the first layer. The
+second is a **final mixer**, which weighs their three outputs. Its weights are chosen by the bits of the byte
+and by the runs: the highest of orders 3 to 7 whose run the byte is
+still on, how often that run was seen, and whether a second order's run
+is on it too, 31 choices (`run_selection`). A run seen four times or
+more says the byte will very likely follow it; a run seen once says much
+less. The choice is made without branches, since which runs the byte is
+still on changes from bit to bit.
+
+What they are worth:
+- weights chosen each bit by the last byte's class, the word's length
+  and the match, against `words2`'s by the previous byte and the match:
+  1.12% alone; by the classes of the last two bytes, 0.28% more
+  (`words3`'s prototype, first 30 MB);
+- the decaying rate: 0.20% there, 0.02% with `words2`'s 1,024 sets;
+- the two more mixers and the final mixer, with order 6 and the third
+  APM that came with them: 1.07% on `enwik9` (`words4`);
+- the final mixer's choice by runs: 0.06% on `enwik9` (`words5`).
+
+### Once a bit: three APMs
+
+When the final mix is more than 99.7% sure, it is the prediction.
+Otherwise three APMs (section 3) refine it, each in its own context: the
+bits of the byte with the classes of the last two bytes; with the
+previous byte; and with a hash of the last three bytes. The prediction
+is the average of the mix and the three. Without its two APMs `mix9`
+was 1.1% larger; the third made the first 30 MB of `enwik8` 0.11%
+smaller in `words4`'s prototype, and keying the first by the classes
+0.11% in `words3`'s.
+
+### After each bit: learning
+
+The coder codes the bit at the probability `predict` gave, and `update`
+shows every part the bit that came. The first layer's three mixers skip
+a bit the final mix predicted within 20 parts in 4,096, the final mixer
+learns every bit, and the APMs learn only the bits they refined. Every table's state
+and state map learn, and so does the match model. When a nibble ends,
+the tables select the next one's slots; when a byte ends, `push_byte`
+moves the context on a byte (`next_context`): the history, the words,
+their keys, the classes and the word's length. It also chooses the
+weight sets and APM contexts the next byte will use.
+
+`update` is never inlined. Inlined into both coding loops, GCC's loops
+ran about 10% slower.
+
+### Ahead of time: hints
+
+The tables are far larger than the processor's caches, so most lookups
+wait for memory unless asked for early (section 4). `words5` asks in
+three ways, and none changes a prediction:
+- the compressor knows the next byte, so at each byte it fetches
+  everything coding the next one will read: every table's line for both
+  its nibbles, the match model's entry and, during a match, the flag's
+  (`prefetch_after`);
+- the decompressor, during a match, does the same for the match's guess
+  (`prefetch_from_match`);
+- otherwise it fetches as the bits arrive: after three bits of a nibble,
+  both lines the second nibble might need; after seven bits of a byte,
+  when no match runs, what both bytes it might be will need
+  (`prefetch_decoded`). Fetching four candidates a bit earlier was
+  slower than none.
+
+The hints are computed from a copy of the model's state by the same key
+functions the model selects with, so a hint cannot fetch the wrong line.
+With large pages, stage 4's hints took 34.6% off `mix9`'s time
+compressing and 18.2% decompressing; the decompressor's guess alone was
+8.6%. For `words2` they are what made the flag pay.
+
+## 8. Where cpress sits
 
 Compressors trade size for time, and no single number ranks them. Times
 here are in nanoseconds per byte of input, **ns/B**: 300 ns/B is about
@@ -897,7 +1069,7 @@ simply being a large language model trained in advance:
   that differs in its last bit between the machine that compressed and
   the one that decompresses, and everything after it decodes wrong.
   Floating-point arithmetic need not agree to the last bit across
-  processors, libraries and graphics cards; cpress uses none (section 8).
+  processors, libraries and graphics cards; cpress uses none (section 9).
 - **Time.** nncp takes about 242,000 ns a byte on the benchmark's machine
   [[2]](#references): close to three days for `enwik9`, where `words2`
   takes about five minutes.
@@ -908,7 +1080,7 @@ A model trained in advance does win where both sides already have it and
 the input is short: cpress starts every file knowing nothing, and in a
 short message has no time to learn.
 
-## 8. Why it can be trusted
+## 9. Why it can be trusted
 
 A compressor that loses data is worse than none. cpress is built so that
 the ways it could go wrong are ruled out by construction, and what cannot
@@ -942,7 +1114,7 @@ be ruled out is tested.
   sanitizers, which stop the program at the first out-of-bounds access or
   undefined operation.
 
-## 9. What is left
+## 10. What is left
 
 The classical design is finished. What the stages measured and left:
 
@@ -1009,16 +1181,16 @@ The classical design is finished. What the stages measured and left:
 | Codec | One shipped design, named in the archive: `order0`, `mix6`, `mix9`, `itch`, `words` to `words5` | [How to read this](#how-cpress-works) |
 | Context, order *n* | What a model looks at to predict; order *n* means the last *n* bytes | [2](#2-many-guesses-one-answer) |
 | Context mixing | Many models' predictions combined by a learned mixer: the kind of compressor cpress is | [2](#2-many-guesses-one-answer) |
-| `enwik8`, `enwik9` | The first 100 MB and 1 GB of an English Wikipedia dump, the benchmark's files | [7](#7-where-cpress-sits) |
+| `enwik8`, `enwik9` | The first 100 MB and 1 GB of an English Wikipedia dump, the benchmark's files | [8](#8-where-cpress-sits) |
 | Fair baseline | ITCH fields split into columns, each compressed with `zstd -19` | [5](#5-understanding-the-data) |
 | Hash | A number computed from a context, used to pick its slot | [2](#2-many-guesses-one-answer) |
 | ITCH | NASDAQ's feed of every order event on its book | [5](#5-understanding-the-data) |
 | Match model | Predicts the byte that followed the last occurrence of the latest bytes | [3](#3-remembering-more-than-a-count) |
 | Mixer, weight set | Adds the models' stretched predictions with learned weights; one set of weights per context | [2](#2-many-guesses-one-answer) |
 | Nibble | Half a byte, four bits | [2](#2-many-guesses-one-answer) |
-| ns/B | Nanoseconds per byte of input; 300 ns/B is about 3.3 MB a second | [7](#7-where-cpress-sits) |
+| ns/B | Nanoseconds per byte of input; 300 ns/B is about 3.3 MB a second | [8](#8-where-cpress-sits) |
 | Prefetch | Asking for memory before it is needed, so the wait overlaps other work | [4](#4-waiting-for-memory) |
-| Run | A context that has only gone one way, kept as which way and how often instead of in slots | [7](#7-where-cpress-sits) |
+| Run | A context that has only gone one way, kept as which way and how often instead of in slots | [7](#7-how-words5-works) |
 | State map | Learns the probability of a 1 after each bit-history state | [3](#3-remembering-more-than-a-count) |
 | Store forwarding | A read handed a number straight from a write that has not reached the cache yet; it fails, and waits, when one read needs several writes | [4](#4-waiting-for-memory) |
 | Stretch, squash | ln(*p* / (1 − *p*)), probability to evidence, and its inverse | [2](#2-many-guesses-one-answer) |
@@ -1872,12 +2044,12 @@ three on the 30 MB slice and on the first 100 MB of the ITCH slice: every
 text codec within about 3% either way, the noise of these runs, and
 `itch` 3.9% faster compressing and 5.0% decompressing.
 
-**`enwik8` again, every codec at one commit.** Section 7's figure had
+**`enwik8` again, every codec at one commit.** Section 8's figure had
 each of cpress's codecs timed by its own stage, at its own commit. On 6
 December, after the changes above, all seven were timed in one sitting
 the way stage 6's was: `cpress-bench --codec <codec> --cpu 2 --repeat 3
 corpus/enwik8`, GCC 13.3 under WSL 2, at `5f01627`, every archive the
-size it was. The numbers are section 7's table. `words5` moved most,
+size it was. The numbers are section 8's table. `words5` moved most,
 from 877.2 / 968.9 ns/B to 737.8 / 822.6, the run tables' work above;
 `mix9` went from 454.9 / 575.7 to 410.4 / 528.6. `mix6`, `words2` and
 `words3` compressed 1.5 to 3% slower than in their own stages' sittings,

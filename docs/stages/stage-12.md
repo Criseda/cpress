@@ -264,6 +264,14 @@ worth taken from the appendix. The model's comments name its headings
 where the reason takes more than a line or two. Sections 1 to 6 keep
 telling the story of how it was built.
 
+*As done:* section 7 of the write-up, "How `words5` works": once a file,
+a byte, a nibble and a bit, each part with its worth from the appendix
+and the stage briefs, and the code's names for it. Sections 7 to 9 are
+now 8 to 10, every link to them changed. `words5_model.hpp` names the
+section, and its paragraph on lookahead shrank to the heading "Ahead of
+time: hints", which says it at length; the benchmark's zip is 88,822
+bytes.
+
 Out of scope:
 
 - Any change to any archive, and any new codec.
@@ -324,7 +332,7 @@ docs/write-up.md                 "How words5 works"
 - [x] 12d: the picked findings done: F2, F3 and F4. F2's GCC results
       over 1% recorded under the two-tier Same speed, which 12d brought
       in (GCC `itch` +6.1% compress, with its cause).
-- [ ] 12e: "How `words5` works" in the write-up, linked from the code.
+- [x] 12e: "How `words5` works" in the write-up, linked from the code.
 - [ ] The exit sentence, by the fresh-reader test: a new session is
       given `words5_model.hpp` and the headers it includes, nothing
       else, and asked how codec 9 predicts a bit and learns from it.
