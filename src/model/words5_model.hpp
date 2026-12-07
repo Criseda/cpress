@@ -428,7 +428,7 @@ public:
         bytes += MatchModel::memory_bytes(match_buffer_bits(level), match_hash_bits(level));
         bytes += Apm::memory_bytes(kPartialByteContexts);
         bytes += Apm::memory_bytes(kPreviousByteContexts);
-        bytes += Mixer<kInputs, true>::memory_bytes(kWeightSets);
+        bytes += Mixer<kInputs, Rate::Decaying>::memory_bytes(kWeightSets);
         bytes += Flag::memory_bytes(flag_table_bits(level));
         bytes += SecondLayer::memory_bytes();
         return bytes;
@@ -512,15 +512,15 @@ private:
     }
 
     struct SecondLayer {
-        Mixer<kInputs, true> by_order2{kHashes * kByteDone};
-        Mixer<kInputs, true> by_word{kWordSets * kByteDone};
-        Mixer<kLayerInputs, true> final_mixer{kFinalSets};
+        Mixer<kInputs, Rate::Decaying> by_order2{kHashes * kByteDone};
+        Mixer<kInputs, Rate::Decaying> by_word{kWordSets * kByteDone};
+        Mixer<kLayerInputs, Rate::Decaying> final_mixer{kFinalSets};
         Apm by_order3{kHashes * kByteDone};
 
         [[nodiscard]] static constexpr std::uint64_t memory_bytes() noexcept {
-            return Mixer<kInputs, true>::memory_bytes(kHashes * kByteDone) +
-                   Mixer<kInputs, true>::memory_bytes(kWordSets * kByteDone) +
-                   Mixer<kLayerInputs, true>::memory_bytes(kFinalSets) +
+            return Mixer<kInputs, Rate::Decaying>::memory_bytes(kHashes * kByteDone) +
+                   Mixer<kInputs, Rate::Decaying>::memory_bytes(kWordSets * kByteDone) +
+                   Mixer<kLayerInputs, Rate::Decaying>::memory_bytes(kFinalSets) +
                    Apm::memory_bytes(kHashes * kByteDone);
         }
     };
@@ -536,7 +536,7 @@ private:
     static constexpr std::size_t kShortClassTable = kOrderTables + 3;
 
     // The flag model; its mixer's rate decays.
-    using Flag = BasicFlagModel<true>;
+    using Flag = BasicFlagModel<Rate::Decaying>;
 
     template <std::size_t... Index>
     [[nodiscard]] static std::array<RunTable, kTables> make_tables(
@@ -696,7 +696,7 @@ private:
     std::array<RunTable, kTables> tables_;      // the orders, word, bigram, class tables
     std::array<ProbabilityMap, kTables> maps_;  // the state map of each table
     MatchModel match_;
-    Mixer<kInputs, true> mixer_;
+    Mixer<kInputs, Rate::Decaying> mixer_;
     Apm by_partial_byte_;              // APM 1
     Apm by_previous_byte_;             // APM 2
     ByteContext context_;              // of the byte being coded

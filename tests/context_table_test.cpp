@@ -3,7 +3,7 @@
 #include "check.hpp"
 
 #include "model/context_table.hpp"
-#include "model/mix6.hpp"
+#include "model/frozen/mix6.hpp"
 #include "model/predictor.hpp"
 
 #include <array>
@@ -39,8 +39,8 @@ static_assert(context_key(kHistory, 2, 0) != context_key(kHistory, 2, kNibbleDon
 void test_selection_is_stable_and_in_range() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed keeps the test reproducible.
     std::mt19937_64 rng(8);
-    for (const int slot_bits :
-         {ContextTable::kMinSlotBits, model::Mix6::kMinLevel, model::Mix6::kMaxLevel}) {
+    for (const int slot_bits : {ContextTable::kMinSlotBits, model::frozen::Mix6::kMinLevel,
+                                model::frozen::Mix6::kMaxLevel}) {
         ContextTable table(slot_bits);
         CHECK(table.slot_count() == std::size_t{1} << slot_bits);
         CHECK(ContextTable::memory_bytes(slot_bits) == table.slot_count() * 32);
@@ -68,8 +68,8 @@ void test_selection_is_stable_and_in_range() {
 // contexts of neighbouring bytes do: 256 consecutive order-1 keys land in
 // 256 different slots of a table with room for them.
 void test_neighbouring_keys_are_spread() {
-    ContextTable table(model::Mix6::kMinLevel);
-    std::array<bool, std::size_t{1} << model::Mix6::kMinLevel> used{};
+    ContextTable table(model::frozen::Mix6::kMinLevel);
+    std::array<bool, std::size_t{1} << model::frozen::Mix6::kMinLevel> used{};
     int distinct = 0;
     for (std::uint64_t byte = 0; byte < 256; ++byte) {
         table.select(context_key(byte, 1, 0));
@@ -80,7 +80,7 @@ void test_neighbouring_keys_are_spread() {
 }
 
 void test_update_touches_one_counter() {
-    ContextTable table(model::Mix6::kMinLevel);
+    ContextTable table(model::frozen::Mix6::kMinLevel);
     constexpr std::uint64_t kKey = 0x1234;
     constexpr std::uint32_t kNode = 5;
     table.select(kKey);

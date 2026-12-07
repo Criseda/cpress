@@ -7,8 +7,8 @@
 #include "check.hpp"
 
 #include "cpress/cpress.hpp"
-#include "model/mix6.hpp"
-#include "model/order0.hpp"
+#include "model/frozen/mix6.hpp"
+#include "model/frozen/order0.hpp"
 #include "model/predictor.hpp"
 
 #include <array>
@@ -21,8 +21,8 @@ namespace {
 
 // The frozen codecs before mix9 take no hints, so their coding loops are
 // exactly what they were when frozen.
-static_assert(!model::Prefetching<model::Order0>);
-static_assert(!model::Prefetching<model::Mix6>);
+static_assert(!model::Prefetching<model::frozen::Order0>);
+static_assert(!model::Prefetching<model::frozen::Mix6>);
 
 // Codec 1, order0, frozen when stage 1 was merged. Produced at 5beef5f by:
 //   printf '%s' '<kOrder0Text>' > golden.txt

@@ -11,8 +11,8 @@
 #include "itch/message_model.hpp"
 #include "itch/schema.hpp"
 #include "model/frozen/context_mix.hpp"
-#include "model/mix6.hpp"
-#include "model/order0.hpp"
+#include "model/frozen/mix6.hpp"
+#include "model/frozen/order0.hpp"
 #include "model/predictor.hpp"
 #include "model/words5_model.hpp"
 #include "text/word_transform.hpp"
@@ -223,11 +223,11 @@ void check_decode_limits(const DecodePayload& decode, std::uint64_t max_expansio
 void test_decode_bitwise_limits() {
     const DecodePayload decode = [](cpress::ByteView payload, std::uint64_t size,
                                     cpress::Bytes& output) {
-        codec::decode_bitwise<model::Order0>(payload, size, output);
+        codec::decode_bitwise<model::frozen::Order0>(payload, size, output);
     };
     const cpress::Bytes data = random_bytes(1000, 0xD474);
     cpress::Bytes payload;
-    codec::encode_bitwise<model::Order0>(data, payload);
+    codec::encode_bitwise<model::frozen::Order0>(data, payload);
     check_decode_limits(decode, codec::kMaxExpansion, data, payload);
 
     // A Flagging model is held to its own, higher limit.
@@ -344,7 +344,7 @@ void check_extreme_expansion(std::uint8_t fill, std::uint64_t least_expansion) {
 // kMaxExpansion, and kMaxFlaggedExpansion must sit above that.
 void test_expansion_ceiling() {
     check_extreme_expansion<AlwaysOne>(0xFF, 2000);
-    check_extreme_expansion<model::Order0>(0x00, 1000);
+    check_extreme_expansion<model::frozen::Order0>(0x00, 1000);
     check_extreme_expansion<AlwaysFlag>(0xFF, 4 * codec::kMaxExpansion);
 }
 
@@ -803,7 +803,7 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_decode_bitwise_limits();
     test_decode_messages_limits();
     test_expansion_ceiling();
-    test_level_byte<model::Mix6>("mix6", &bitwise_payload_at<model::Mix6>);
+    test_level_byte<model::frozen::Mix6>("mix6", &bitwise_payload_at<model::frozen::Mix6>);
     test_level_byte<model::frozen::Mix9Model>("mix9",
                                               &bitwise_payload_at<model::frozen::Mix9Model>);
     test_level_byte<itch::MessageModel>("itch", &message_payload_at);
@@ -816,7 +816,7 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_level_byte<model::frozen::Words4Model>("words4",
                                                 &words_payload_at<model::frozen::Words4Model>);
     test_level_byte<model::Words5Model>("words5", &words_payload_at<model::Words5Model>);
-    test_decodes_any_level<model::Mix6>("mix6", &bitwise_payload_at<model::Mix6>);
+    test_decodes_any_level<model::frozen::Mix6>("mix6", &bitwise_payload_at<model::frozen::Mix6>);
     test_decodes_any_level<model::frozen::Mix9Model>("mix9",
                                                      &bitwise_payload_at<model::frozen::Mix9Model>);
     test_decodes_any_level<itch::MessageModel>("itch", &message_payload_at);

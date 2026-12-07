@@ -44,8 +44,8 @@ void test_learns_which_input_to_trust() {
 }
 
 // The smallest and largest weight in a set.
-template <std::size_t Inputs, bool DecayingRate>
-std::pair<std::int32_t, std::int32_t> weight_range(const Mixer<Inputs, DecayingRate>& mixer,
+template <std::size_t Inputs, model::Rate LearningRate>
+std::pair<std::int32_t, std::int32_t> weight_range(const Mixer<Inputs, LearningRate>& mixer,
                                                    std::size_t set) {
     const auto weights = mixer.weights(set);
     const auto [low, high] = std::ranges::minmax_element(weights);
@@ -56,11 +56,11 @@ std::pair<std::int32_t, std::int32_t> weight_range(const Mixer<Inputs, DecayingR
 // agreeing inputs walk every weight up to the clamp; then the largest
 // inputs, always wrong, give the largest dot product and steps there are.
 // Fresh sets too, since a decaying rate steps largest at the start.
-template <bool DecayingRate>
+template <model::Rate LearningRate>
 void test_weights_stay_within_the_limit() {
     constexpr std::int32_t kWeakInput = 8;
     constexpr int kBits = 1'000'000;
-    using TestMixer = Mixer<6, DecayingRate>;  // six inputs
+    using TestMixer = Mixer<6, LearningRate>;  // six inputs
 
     for (const int direction : {1, -1}) {
         TestMixer mixer(1);
@@ -127,7 +127,7 @@ void test_weight_sets_are_independent() {
 // age a set without teaching it anything.
 void test_rate_decays_per_set() {
     constexpr std::size_t kSets = 2;
-    Mixer<2, true> mixer(kSets);
+    Mixer<2, model::Rate::Decaying> mixer(kSets);
     CHECK(mixer.rate(0) == model::kRateInitial);
     CHECK(mixer.rate(1) == model::kRateInitial);
     constexpr int kToFinal = model::kRateInitial - model::kRateFinal;
@@ -151,7 +151,7 @@ void test_rate_decays_per_set() {
 void test_fresh_set_learns_fast() {
     constexpr std::int32_t kInput = model::kStretchOne;
     Mixer<1> plain(1);
-    Mixer<1, true> decaying(1);
+    Mixer<1, model::Rate::Decaying> decaying(1);
     const std::uint32_t p12 = plain.mix({kInput});
     CHECK(decaying.mix({kInput}) == p12);
     plain.update(1);
@@ -171,7 +171,7 @@ void test_fresh_set_learns_fast() {
 void test_decayed_rate_is_the_plain_rate() {
     constexpr std::size_t kInputs = 3;
     Mixer<kInputs> plain(1);
-    Mixer<kInputs, true> decaying(1);
+    Mixer<kInputs, model::Rate::Decaying> decaying(1);
     for (int i = 0; i < model::kRateInitial - model::kRateFinal; ++i) {
         (void)decaying.mix({0, 0, 0});
         decaying.update(0);
@@ -196,15 +196,15 @@ void test_decayed_rate_is_the_plain_rate() {
 
 // A set and its rate are one cache line, and a plain mixer's sets are as
 // they were before rates existed.
-static_assert(Mixer<12, true>::memory_bytes(1) == model::kCacheLineBytes);
+static_assert(Mixer<12, model::Rate::Decaying>::memory_bytes(1) == model::kCacheLineBytes);
 static_assert(Mixer<10>::memory_bytes(3) == std::size_t{3} * 10 * sizeof(std::int32_t));
 
 }  // namespace
 
 void run_mixer_tests() {
     test_learns_which_input_to_trust();
-    test_weights_stay_within_the_limit<false>();
-    test_weights_stay_within_the_limit<true>();
+    test_weights_stay_within_the_limit<model::Rate::Fixed>();
+    test_weights_stay_within_the_limit<model::Rate::Decaying>();
     test_weight_sets_are_independent();
     test_rate_decays_per_set();
     test_fresh_set_learns_fast();

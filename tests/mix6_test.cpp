@@ -3,8 +3,8 @@
 #include "check.hpp"
 
 #include "model/counter.hpp"
+#include "model/frozen/mix6.hpp"
 #include "model/logistic.hpp"
-#include "model/mix6.hpp"
 #include "model/mixer.hpp"
 #include "model/predictor.hpp"
 
@@ -16,7 +16,7 @@
 namespace cpress::test {
 namespace {
 
-using model::Mix6;
+using model::frozen::Mix6;
 
 static_assert(model::Predictor<Mix6>);
 

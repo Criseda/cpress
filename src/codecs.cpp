@@ -15,8 +15,8 @@
 #include "itch/message_model.hpp"
 #include "itch/order_table.hpp"
 #include "model/frozen/context_mix.hpp"
-#include "model/mix6.hpp"
-#include "model/order0.hpp"
+#include "model/frozen/mix6.hpp"
+#include "model/frozen/order0.hpp"
 #endif
 
 #include <algorithm>
@@ -274,14 +274,14 @@ constexpr auto kCodecs = std::to_array<Codec>({
     {.id = 1,
      .name = "order0",
      .summary = "order-0 bitwise model",
-     .encode = &codec::encode_bitwise<model::Order0>,
-     .decode = &codec::decode_bitwise<model::Order0>},
+     .encode = &codec::encode_bitwise<model::frozen::Order0>,
+     .decode = &codec::decode_bitwise<model::frozen::Order0>},
     // Codec 2: orders 1 to 6, mixed. Frozen at v0.2: its output is permanent.
     {.id = 2,
      .name = kMix6Name,
      .summary = "orders 1-6, logistic mixing",
-     .encode = &levelled_encode<model::Mix6, kMix6Name>,
-     .decode = &levelled_decode<model::Mix6, kMix6Name>},
+     .encode = &levelled_encode<model::frozen::Mix6, kMix6Name>,
+     .decode = &levelled_decode<model::frozen::Mix6, kMix6Name>},
     // Codec 3: orders 1 to 6, words and a match model, mixed and refined.
     // Frozen at v0.3: its output is permanent.
     {.id = 3,
