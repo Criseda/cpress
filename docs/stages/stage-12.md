@@ -321,7 +321,9 @@ docs/write-up.md                 "How words5 works"
 - [x] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
       no larger than 88,865 bytes, size recorded; `enwik9` restored
       exactly from a GCC build of it.
-- [ ] 12d: the picked findings done, or moved to issues.
+- [x] 12d: the picked findings done: F2, F3 and F4. F2's GCC results
+      over 1% recorded under the two-tier Same speed, which 12d brought
+      in (GCC `itch` +6.1% compress, with its cause).
 - [ ] 12e: "How `words5` works" in the write-up, linked from the code.
 - [ ] The exit sentence, by the fresh-reader test: a new session is
       given `words5_model.hpp` and the headers it includes, nothing
