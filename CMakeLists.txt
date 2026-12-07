@@ -63,6 +63,7 @@ set(CPRESS_CORE_SOURCES
     src/io.cpp
     src/stream.cpp
     src/table_memory.cpp
+    src/itch/itch_codec.cpp
     src/text/word_transform.cpp)
 add_library(cpress_core STATIC ${CPRESS_CORE_SOURCES})
 target_include_directories(cpress_core PUBLIC include PRIVATE src)

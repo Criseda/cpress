@@ -1,3 +1,7 @@
+// Frozen: codec 2's model, kept as it shipped (v0.2). Frozen
+// code changes only to follow a shared component's interface
+// (docs/style.md, Format stability).
+//
 // Mix6: codec 2's predictor. It predicts each bit from the last one to six
 // bytes (ContextTable) and mixes the six, with a weight set per previous
 // byte: after a space long contexts know little, inside a word a lot.
@@ -23,7 +27,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace cpress::model {
+namespace cpress::model::frozen {
 
 namespace detail {
 
@@ -138,4 +142,4 @@ private:
 
 static_assert(Predictor<Mix6>);
 
-}  // namespace cpress::model
+}  // namespace cpress::model::frozen

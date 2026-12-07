@@ -9,7 +9,7 @@
 //
 // Both directions stream, a block at a time. The payload is the coder's
 // output and its four flush bytes; the level byte before it belongs to the
-// codec (src/codecs.cpp).
+// codec (itch/itch_codec.cpp).
 #pragma once
 
 #include "codec/bitwise.hpp"

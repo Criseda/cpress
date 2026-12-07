@@ -169,6 +169,25 @@ proves it in one of two ways:
      once. If the fastest of five is still more than 1% slower, it is
      slower. There is no third round.
 
+What a slower result costs depends on the codec:
+
+- **The newest codec** (now `words5`, codec 9): slower under either
+  compiler, and the change is reworked or dropped.
+- **A frozen codec**, whose code moved because shared code was
+  restructured: up to 3% slower each way under MSVC is accepted; more,
+  and the change is reworked or dropped. GCC's results are recorded but
+  do not block. Every result over 1%, under either compiler, goes in the
+  pull request and the stage brief, with its cause where it is known.
+
+Why two tiers. A frozen codec is kept so that old archives decode, and
+its speed was measured and published when it shipped; nobody tunes it
+again. Holding it to 1% under every compiler would let a compiler's
+inlining budget decide what may be restructured: moving one function to
+another file changes what GCC inlines in everything left in both. The
+project accepts up to 3% on a frozen codec as the price of code that
+reads better; the newest codec, whose speed is the one that matters,
+pays nothing. MSVC gates because the published numbers come from it.
+
 Do not change code to make the disassembly match. When it differs only
 because code moved (a compiler compiles a file's functions in another
 order, say), time it.
@@ -179,7 +198,7 @@ can leave the count unchanged and still be slower, and it runs on Linux
 only, so it says nothing of MSVC. A rise in the count is a reason to
 rework before timing.
 
-A change that is slower is reworked or dropped.
+A change that fails these is reworked or dropped.
 
 ## Comments
 

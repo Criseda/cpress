@@ -17,9 +17,11 @@ knowing that codecs 3 to 8 exist.
 **Exit numbers:**
 
 - Every archive byte for byte as on `main` at the start of the stage.
-- Every codec as fast as on `main`, each way, under MSVC and GCC: the same
-  machine code, or timings within 1%, this machine's resolution (Same
-  speed in `docs/style.md`).
+- Every codec as fast as on `main`, each way, by Same speed in
+  `docs/style.md`: codec 9 the same machine code or within 1% under MSVC
+  and GCC; a frozen codec within 3% under MSVC, its GCC results recorded.
+  (Until 12d the rule held every codec to 1% under both; 12d's F2 changed
+  it, see 12d.)
 - The decompressor the Large Text Compression Benchmark counts no larger
   than 88,865 bytes zipped; expected smaller.
 
@@ -206,6 +208,56 @@ rules: same bytes, same speed. The list is fixed when 12a ends. Anything
 found later, and any pick not done when the rest of the stage is,
 becomes an issue for a later stage; the tag does not wait for it.
 
+*As done:* F3 and F4 compile to the same code as 12c under MSVC and GCC.
+F2 departs from its row in one place: the level-byte and word-stream
+framing share one header, `codec/levelled.hpp`, not two. The word
+codecs' framing needs the level byte's, so both are in the benchmark's
+zip, and a second file cost it 718 bytes: 89,293, over the 88,865 limit.
+In one header the zip is 88,827 bytes. ITCH's framing and counter are
+`itch/itch_codec.cpp`, built only in the full build. F2 changes code:
+under MSVC codecs 2 and 4's coding loops, which share an object file
+with less in it now; under GCC every codec's, inlined differently, as in
+12b.
+
+F2's timing against 12c (`e9a6cfa`), ns/B compress / decompress,
+fastest of three, or of five where three was over 1%:
+
+| Codec | Compiler | 12c | F2 | |
+|---|---|---|---|---|
+| `order0` | GCC | 27.5 / 29.4 | 24.6 / 30.0 | -10.5% / +2.0% (5) |
+| `mix6` | MSVC | 316.2 / 345.3 | 314.7 / 341.6 | -0.5% / -1.1% (5) |
+| `mix6` | GCC | 361.4 / 366.0 | 353.8 / 352.5 | -2.1% / -3.7% |
+| `mix9` | GCC | 402.1 / 503.4 | 405.7 / 502.9 | +0.9% / -0.1% |
+| `itch` | MSVC | 128.9 / 148.6 | 123.2 / 142.8 | -4.4% / -3.9% |
+| `itch` | GCC | 117.8 / 132.4 | 125.0 / 132.3 | **+6.1%** / -0.1% (5) |
+| `words` | GCC | 373.0 / 463.6 | 366.6 / 454.1 | -1.7% / -2.0% |
+| `words2` | GCC | 339.8 / 449.3 | 338.7 / 442.7 | -0.3% / -1.5% (5) |
+| `words3` | GCC | 389.0 / 495.8 | 384.1 / 509.8 | -1.3% / +2.8% (5) |
+| `words4` | GCC | 623.5 / 782.5 | 637.0 / 782.5 | +2.2% / 0.0% (5) |
+| `words5` | GCC | 771.9 / 818.3 | 751.1 / 811.7 | -2.7% / -0.8% |
+
+Under the rule then in force every GCC line over 1% was slower, and the
+owner chose to change the rule rather than take a second exception
+after 12b's `words3`: Same speed now has two tiers (`docs/style.md`).
+Codec 9 is faster under GCC, and no frozen codec is slower under MSVC,
+so F2 lands. Recorded, not blocking: GCC `itch` +6.1% compress,
+`order0` +2.0% and `words3` +2.8% decompress, `words4` +2.2% compress.
+
+ITCH's +6.1% has a known cause. `-fopt-info-inline` on both builds: in
+12c, ITCH shared `codecs.cpp` with every text model, and GCC's limit on
+how far inlining may grow a translation unit ran out on the text models
+first, so ITCH's helpers were inlined at some call sites only
+(`code_signed` at 4 of 14, `FieldCoder::byte` at 3 of 8, `code_bytes` at
+4 of 16). Alone in `itch_codec.cpp` they are inlined nearly everywhere,
+and `OrderTable::add`, `Apm::refine` and the coder's `encode` with them.
+Compression is slower; decompression is not. Attributes cannot bring 12c's code
+back: `[[gnu::noinline]]` holds for every call of a function, and 12c's
+code depended on per-call choices. One attempt, on `OrderTable::add` and
+`MessageModel`'s constructor, left 17 of the object's functions as in
+12c where F2 had 16, and every hot one different. Keeping ITCH in `codecs.cpp` was not taken: it
+would keep an accident of the shared budget alive, which the next change
+to that file would undo.
+
 **12e. The write-up: "How `words5` works".** One section describing codec
 9 as it is, part by part, in the order the code runs, with each part's
 worth taken from the appendix. The model's comments name its headings
@@ -230,7 +282,8 @@ Every pull request of the stage, before review:
    request of 12b and of the stage.
 2. **Speed,** by Same speed in `docs/style.md`: the disassembly against
    12a's baseline under MSVC and GCC; for each codec and compiler where
-   it differs, a quiet-machine timing, within 1% or reworked. callgrind
+   it differs, a quiet-machine timing, within Same speed's limits or
+   reworked. callgrind
    may reject a change early, never accept one.
 3. **The usual:** no warnings on MSVC and GCC or Clang, clang-format, CI
    green, clang-tidy at the end of the stage.
@@ -268,7 +321,9 @@ docs/write-up.md                 "How words5 works"
 - [x] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
       no larger than 88,865 bytes, size recorded; `enwik9` restored
       exactly from a GCC build of it.
-- [ ] 12d: the picked findings done, or moved to issues.
+- [x] 12d: the picked findings done: F2, F3 and F4. F2's GCC results
+      over 1% recorded under the two-tier Same speed, which 12d brought
+      in (GCC `itch` +6.1% compress, with its cause).
 - [ ] 12e: "How `words5` works" in the write-up, linked from the code.
 - [ ] The exit sentence, by the fresh-reader test: a new session is
       given `words5_model.hpp` and the headers it includes, nothing
@@ -277,7 +332,8 @@ docs/write-up.md                 "How words5 works"
       anything wrong against "How `words5` works". The owner reads the
       file too.
 - [ ] A quiet-machine timing of every text codec against `6cf50f7`,
-      MSVC and GCC, each way: none more than 1% slower by Same speed's
-      rounds. Never skipped, whatever the disassembly showed.
+      MSVC and GCC, each way, within Same speed's limits (codec 9 1%
+      under both; frozen codecs 3% under MSVC, GCC recorded). Never
+      skipped, whatever the disassembly showed.
 - [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated; tag
       `v1.6`.

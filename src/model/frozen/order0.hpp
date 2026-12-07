@@ -1,3 +1,7 @@
+// Frozen: codec 1's model, kept as it shipped (v0.1). Frozen
+// code changes only to follow a shared component's interface
+// (docs/style.md, Format stability).
+//
 // Order-0 bit model (codec 1): predicts each bit from the bits of the
 // current byte so far, learning the input's byte histogram.
 //
@@ -17,7 +21,7 @@
 #include <cstdint>
 #include <span>
 
-namespace cpress::model {
+namespace cpress::model::frozen {
 
 class Order0 {
 public:
@@ -82,4 +86,4 @@ private:
 
 static_assert(Predictor<Order0>);
 
-}  // namespace cpress::model
+}  // namespace cpress::model::frozen

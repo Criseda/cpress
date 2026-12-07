@@ -2,7 +2,7 @@
 // deterministic.
 #include "check.hpp"
 
-#include "model/order0.hpp"
+#include "model/frozen/order0.hpp"
 #include "model/predictor.hpp"
 
 #include <algorithm>
@@ -12,7 +12,7 @@
 namespace cpress::test {
 namespace {
 
-using model::Order0;
+using model::frozen::Order0;
 
 static_assert(model::Predictor<Order0>);
 static_assert(!model::Predictor<int>);

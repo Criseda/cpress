@@ -84,10 +84,15 @@ struct alignas(kCacheLineBytes) DecayingRow {
 
 }  // namespace detail
 
-template <std::size_t Inputs, bool DecayingRate = false>
+// A mixer's learning rate: the base rate always, or one per weight set
+// that starts at kRateInitial and decays to the base (codec 7 on).
+enum class Rate { Fixed, Decaying };
+
+template <std::size_t Inputs, Rate LearningRate = Rate::Fixed>
 class Mixer {
 public:
     using Stretched = std::array<std::int32_t, Inputs>;
+    static constexpr bool kDecaying = LearningRate == Rate::Decaying;
 
     // Allocates `weight_sets` weight vectors, every weight at kWeightInitial,
     // and selects set 0. Throws std::bad_alloc if there is no memory.
@@ -142,7 +147,7 @@ public:
         const std::int32_t error =
             static_cast<std::int32_t>(bit != 0 ? kProbOne : 0U) - static_cast<std::int32_t>(p12_);
         Row& row = rows_[selected_];
-        if constexpr (DecayingRate) {
+        if constexpr (kDecaying) {
             learn_decaying(row, error);
         } else {
             for (std::size_t i = 0; i < Inputs; ++i) {
@@ -156,7 +161,7 @@ public:
 
     // A set's current rate, in sixteenths of the base. For tests.
     [[nodiscard]] std::uint16_t rate(std::size_t weight_set) const noexcept
-        requires DecayingRate
+        requires kDecaying
     {
         assert(weight_set < rows_.size());
         return rows_[weight_set].rate;
@@ -173,12 +178,12 @@ private:
     using Weights = std::array<std::int32_t, Inputs>;
 
     using Row =
-        std::conditional_t<DecayingRate, detail::DecayingRow<Inputs>, detail::PlainRow<Inputs>>;
+        std::conditional_t<kDecaying, detail::DecayingRow<Inputs>, detail::PlainRow<Inputs>>;
 
     [[nodiscard]] static constexpr Row initial_row() noexcept {
         Row row{};
         row.weights.fill(kWeightInitial);
-        if constexpr (DecayingRate) row.rate = kRateInitial;
+        if constexpr (kDecaying) row.rate = kRateInitial;
         return row;
     }
 

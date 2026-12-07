@@ -13,7 +13,7 @@
 // a collision costs a little compression, never correctness.
 //
 // Memory: two tables of 2^table_bits bytes, and under 8 KiB of maps and
-// weights. BasicFlagModel<true> (codec 7 on) has a decaying mixer rate.
+// weights. BasicFlagModel<Rate::Decaying> (codec 7 on) has a decaying mixer rate.
 //
 // Technique: a flag before the byte is LZP (Charles Bloom, 1996), as in mcm
 // 0.83; predicting it from mixed bit histories is this project's own.
@@ -36,7 +36,7 @@
 
 namespace cpress::model {
 
-template <bool DecayingRate = false>
+template <Rate MixerRate = Rate::Fixed>
 class BasicFlagModel {
 public:
     // The limits on log2 of each table's entries.
@@ -118,7 +118,7 @@ private:
     static constexpr std::size_t kInputs = 4;
     static constexpr std::size_t kWeightSets = MatchModel::kLengthClasses;
     static constexpr std::int32_t kBias = kStretchOne;
-    using FlagMixer = Mixer<kInputs, DecayingRate>;
+    using FlagMixer = Mixer<kInputs, MixerRate>;
 
     // Every outcomes entry starts at one half.
     static constexpr std::array<std::uint32_t, kOutcomeContexts> kHalves = [] {
