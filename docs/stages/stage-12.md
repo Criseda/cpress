@@ -261,8 +261,10 @@ docs/write-up.md                 "How words5 works"
 
 - [x] 12a: baseline recorded; audit findings listed here, the owner's
       picks marked: F2, F3 and F4 (6 December).
-- [ ] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
-      archive unchanged; the same speed shown for every text codec.
+- [x] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
+      archive unchanged; the same speed shown for every text codec, but
+      one: `words3` under GCC, 2.0% / 1.2% slower in the fastest of
+      five, its decode code unchanged. The owner accepted it (#51).
 - [x] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
       no larger than 88,865 bytes, size recorded; `enwik9` restored
       exactly from a GCC build of it.
