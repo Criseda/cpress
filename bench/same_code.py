@@ -89,15 +89,22 @@ def dump_msvc(objects):
 GCC_HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 GCC_INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\t(.*)$")
 GCC_RELOCATION = re.compile(r"^\s+[0-9a-f]+: (R_X86_64_\w+)\t(.*)$")
-# A target `1250 <f+0x20>`; the label may hold `>`, so it ends at the end of
-# the line or before the relocation objdump -w puts on it.
-GCC_TARGET = re.compile(r"\b[0-9a-f]+ <(.+?)>(?=$| [0-9a-f]+: R_)")
-GCC_INLINE_RELOCATION = re.compile(r" [0-9a-f]+: R_X86_64_")
+# A target `1250 <f+0x20>`, last on the line once the relocation is off.
+GCC_TARGET = re.compile(r"\b[0-9a-f]+ <(.+)>$")
+# objdump -w puts an instruction's relocation on its line, after its
+# offset in the section: `call 1e <f+0x1e> 1a: R_X86_64_PLT32 g-0x4`.
+GCC_INLINE_RELOCATION = re.compile(r"^(.*?) [0-9a-f]+: (R_X86_64_\w+) (.*)$")
 SECTION_OFFSET = re.compile(r"^(\.[\w.]+)[+-]0x[0-9a-f]+")
 # GCC numbers its constants .LC0, .LC1...: one more or fewer renumbers the
 # rest. objdump also names an unrelocated call's target after the nearest
 # such label; the relocation beside it names the real one.
 CONSTANT_LABEL = re.compile(r"\.LC\d+")
+
+
+def relocation_text(kind, symbol):
+    """A relocation without its section offsets or constant numbers."""
+    symbol = CONSTANT_LABEL.sub(".LC", SECTION_OFFSET.sub(r"\1", symbol))
+    return f"reloc {kind} {symbol}"
 
 
 def dump_gcc(objects):
@@ -119,27 +126,29 @@ def dump_gcc(objects):
                 continue
             relocation = GCC_RELOCATION.match(line)
             if relocation:
-                symbol = SECTION_OFFSET.sub(r"\1", relocation.group(2))
-                symbol = CONSTANT_LABEL.sub(".LC", symbol)
-                current.append(f"reloc {relocation.group(1)} {symbol}")
+                current.append(relocation_text(relocation.group(1), relocation.group(2)))
                 continue
             instruction = GCC_INSTRUCTION.match(line)
             if instruction:
+                text = " ".join(instruction.group(2).split())
+                inline = GCC_INLINE_RELOCATION.match(text)
+                relocated = ""
+                if inline:
+                    text = inline.group(1)
+                    relocated = " " + relocation_text(inline.group(2), inline.group(3))
+
                 # A branch target loses its section address; one inside this
                 # function becomes `<.+0x20>`. One with a relocation is named
                 # from the placeholder address, after whatever lies there,
                 # so it becomes `<reloc>`: the relocation names the target.
-                text = " ".join(instruction.group(2).split())
-                relocated = GCC_INLINE_RELOCATION.search(text) is not None
-
-                def target(m, own=name, relocated=relocated):
+                def target(m, own=name, relocated=bool(relocated)):
                     label = m.group(1)
                     if label == own or label.startswith(own + "+"):
                         label = "." + label[len(own):]
                     elif relocated:
                         label = "reloc"
                     return f"<{label}>"
-                current.append(CONSTANT_LABEL.sub(".LC", GCC_TARGET.sub(target, text)))
+                current.append(GCC_TARGET.sub(target, text) + relocated)
     return functions
 
 

@@ -162,14 +162,14 @@ src/model/frozen/context_mix.hpp ContextMix as it was: codecs 3, 5 to 8
   so that it compiles to the same code. It reads interface first: what
   it predicts from, `predict()`, `update()`, the lookahead, then sizes and
   data.
-- *Amended in 12b:* it is a template of one unused parameter,
-  `BasicWords5Model<>`, aliased `Words5Model`. As a plain class it
-  compiled to the same code under MSVC but not under GCC, which compiles
-  a class's members where it is defined and a template's at the end of
-  the file: that order alone moved GCC's register allocation in 82
-  functions of `codecs.cpp`, codec 9's `update()` among them and ITCH's
-  too. As a template both compilers give the same code, so no timing is
-  needed. Codec 10's copy can drop the parameter.
+- *Amended in 12b:* the same code under MSVC, but not under GCC. GCC
+  compiles a class's members where the class is defined and a
+  template's at the end of the file, and that order alone moved its
+  register allocation in 82 functions of `codecs.cpp`, codec 9's
+  `update()` among them and ITCH's too. Made a template of one unused
+  parameter, it matched; the owner chose the plain class, timed under
+  GCC, over code shaped for the disassembly (Same speed in
+  `docs/style.md`). The timings are in the pull request, #51.
 - The frozen file opens by saying it is frozen, which codecs it serves,
   that `Runs` is unused there and why it stays, and that
   `words5_model.hpp` is the model to read.

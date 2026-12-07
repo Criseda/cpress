@@ -59,13 +59,7 @@
 
 namespace cpress::model {
 
-// A template only so that GCC compiles it to the code it did as
-// ContextMix<7, 22, ...>: GCC compiles a template's members at the end of
-// the file, and a class's where it is defined, and that order alone moves
-// its register allocation in codec 9 and in the codecs around it. The
-// parameter is unused; codec 10's copy can drop it (stage-12.md, 12b).
-template <int = 0>
-class BasicWords5Model {
+class Words5Model {
 public:
     // ---- What it predicts from ----
 
@@ -87,7 +81,7 @@ public:
 
     // Allocates everything for `level`, in [kMinLevel, kMaxLevel]. Throws
     // std::bad_alloc if there is no memory.
-    explicit BasicWords5Model(int level)
+    explicit Words5Model(int level)
         : tables_(make_tables(level, std::make_index_sequence<kTables>())),
           maps_(make_maps(std::make_index_sequence<kTables>())),
           match_(match_buffer_bits(level), match_hash_bits(level)),
@@ -99,7 +93,7 @@ public:
     }
 
     [[nodiscard]] std::uint32_t predict() noexcept {
-        typename Mixer<kInputs>::Stretched st{};
+        Mixer<kInputs>::Stretched st{};
         for (std::size_t i = 0; i < kTables; ++i) {
             st[i] = stretch(maps_[i].p12(tables_[i].state(node_)));
         }
@@ -593,7 +587,7 @@ private:
 
     // The second layer: its two mixers mix `st`, and the final mixer mixes
     // their outputs with `first`, the first mixer's.
-    [[nodiscard]] std::uint32_t mix_second_layer(const typename Mixer<kInputs>::Stretched& st,
+    [[nodiscard]] std::uint32_t mix_second_layer(const Mixer<kInputs>::Stretched& st,
                                                  std::uint32_t first) noexcept {
         layer_.by_order2.select((order2_hash_ * kByteDone) + partial_);
         layer_.by_word.select((word_set_ * kByteDone) + partial_);
@@ -725,8 +719,6 @@ private:
     std::uint32_t mixed_ = kProbOne / 2;     // the final mixer's last output
     bool apms_skipped_ = false;              // whether the last predict() skipped the APMs
 };
-
-using Words5Model = BasicWords5Model<>;
 
 static_assert(Words5Model::flag_table_bits(Words5Model::kMinLevel) >= FlagModel::kMinTableBits);
 static_assert(Predictor<Words5Model>);
