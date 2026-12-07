@@ -206,6 +206,17 @@ rules: same bytes, same speed. The list is fixed when 12a ends. Anything
 found later, and any pick not done when the rest of the stage is,
 becomes an issue for a later stage; the tag does not wait for it.
 
+*As done:* F3 and F4 compile to the same code as 12c under MSVC and GCC.
+F2 departs from its row in one place: the level-byte and word-stream
+framing share one header, `codec/levelled.hpp`, not two. The word
+codecs' framing needs the level byte's, so both are in the benchmark's
+zip, and a second file cost it 718 bytes: 89,293, over the 88,865 limit.
+In one header the zip is 88,827 bytes. ITCH's framing and counter are
+`itch/itch_codec.cpp`, built only in the full build. F2 changes code:
+under MSVC codecs 2 and 4's coding loops, which share an object file
+with less in it now; under GCC every codec's, inlined differently, as in
+12b. Its speed is to be timed.
+
 **12e. The write-up: "How `words5` works".** One section describing codec
 9 as it is, part by part, in the order the code runs, with each part's
 worth taken from the appendix. The model's comments name its headings

@@ -61,7 +61,7 @@ inline constexpr std::uint8_t kSell = 1;
 
 // For the benchmark: orders evicted by every compression this process has
 // finished, so a table too small for its file shows. Process-wide; take
-// differences. Defined in src/codecs.cpp.
+// differences. Defined in itch_codec.cpp.
 [[nodiscard]] std::uint64_t evictions_recorded() noexcept;
 
 class OrderTable {
