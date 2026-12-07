@@ -1,31 +1,29 @@
-// ContextMix: the model behind codecs 3 and 5 to 9. Each bit is predicted
-// from many contexts; the predictions are mixed, and the mix refined.
+// Frozen: the model of codecs 3 and 5 to 8, kept as it shipped. To learn
+// how cpress models text, read words5_model.hpp, codec 9's model, instead.
 //
+// One template, ContextMix, whose parameters switch on each codec's
+// additions; the aliases at the end name the frozen models. Runs, codec
+// 9's, is unused here: it stays so that the members' layout, and so these
+// codecs' machine code, do not move. Frozen code changes only to follow a
+// shared component's interface (docs/style.md, Format stability).
+//
+// The design, codec by codec: docs/write-up.md, the appendix.
 //   orders 1-7    bit histories of the last 1 to 7 bytes, read through
-//                 state maps (HistoryTable, or RunTable with runs)
+//                 state maps (HistoryTable, or RunTable with Runs)
 //   word, bigram  the word so far, and it with the word before
 //   match         the byte that followed the last occurrence of the
 //                 recent bytes (MatchModel)
 //   mixer         how far to trust each input, by context
 //   APMs          refine the mix by the partial byte and the bytes before
-//
-// The template parameters switch on each codec's additions, and the aliases
-// at the end name the frozen models. docs/write-up.md says what each is
-// worth.
 //   Shortcuts (codec 6)  a long match's byte can be coded as one flag; the
 //                        APMs and mixer skip bits they are sure of
 //   Classes (codec 7)    byte-class tables, weight sets chosen per bit, a
 //                        bias input; order 6 skipped
 //   Layered (codec 8)    two more mixers, a final mixer and a third APM
-//   Runs (codec 9)       every table a RunTable, each sized on its own
 //
-// Lookahead: tables far larger than the cache are read at places that
-// depend on the byte before. prefetch_after() fetches the next byte's lines
-// from a copy of the model's state, by the same key functions, so a hint
-// cannot disagree with the model. Hints change no prediction.
-//
-// Memory: set by the level; see memory_bytes(). Tables are on large pages
-// where the platform grants them (table_allocator.hpp).
+// Lookahead: prefetch_after() fetches the next byte's lines from a copy of
+// the model's state, by the same key functions, so a hint cannot disagree
+// with the model. Hints change no prediction.
 //
 // Technique: the lpaq class, after Matt Mahoney's lpaq1 (2007).
 #pragma once
@@ -42,6 +40,7 @@
 #include "model/predictor.hpp"
 #include "model/probability_map.hpp"
 #include "model/run_table.hpp"
+#include "model/word_hash.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,60 +52,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace cpress::model {
-
-// Word hashing. A letter is A-Z, a-z or any byte of 128 or more, so UTF-8
-// counts. All arithmetic wraps.
-//   letter     word = (word + lowercase(byte) + 1) * kWordMultiplier
-//   otherwise  if word != 0: previous = word; word = 0
-namespace words {
-
-inline constexpr std::uint64_t kWordMultiplier = 0x100000001B3;  // the 64-bit FNV prime
-inline constexpr std::uint64_t kWordKey1 = 0x2545F4914F6CDD1D;   // the word table's key
-inline constexpr std::uint64_t kWordKey2 = 0xD6E8FEB86659FD93;   // the bigram table's key
-
-[[nodiscard]] constexpr bool is_letter(std::uint32_t byte) noexcept {
-    return (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte >= 0x80;
-}
-
-[[nodiscard]] constexpr std::uint32_t lowercase(std::uint32_t byte) noexcept {
-    return (byte >= 'A' && byte <= 'Z') ? byte + ('a' - 'A') : byte;
-}
-
-// Folds the high bits of a product into its low bits, so that the top
-// kMarkerBits, which the marker shift drops, still count.
-[[nodiscard]] constexpr std::uint64_t mix(std::uint64_t hash) noexcept {
-    return hash ^ (hash >> 29);
-}
-
-// A word key, before the marker: the word so far (0 between words).
-[[nodiscard]] constexpr std::uint64_t word_key(std::uint64_t word) noexcept {
-    return mix((word * kWordKey1) + 1);
-}
-
-// A bigram key, before the marker: the word so far and the word before it.
-[[nodiscard]] constexpr std::uint64_t bigram_key(std::uint64_t word,
-                                                 std::uint64_t previous) noexcept {
-    return mix(((word + (previous * kHashMultiplier)) * kWordKey2) + 2);
-}
-
-// The words so far, as hashes.
-struct Words {
-    std::uint64_t word = 0;      // the current word; 0 between words
-    std::uint64_t previous = 0;  // the last complete word
-};
-
-// The words after `byte`, which extends the current word or ends it.
-[[nodiscard]] constexpr Words next_words(Words words, std::uint32_t byte) noexcept {
-    if (is_letter(byte)) {
-        return {.word = (words.word + lowercase(byte) + 1) * kWordMultiplier,
-                .previous = words.previous};
-    }
-    if (words.word != 0) return {.word = 0, .previous = words.word};
-    return words;
-}
-
-}  // namespace words
+namespace cpress::model::frozen {
 
 namespace detail {
 
@@ -208,7 +154,7 @@ public:
 
     // log2 of the slots in table `table` at `level`: the level, capped for
     // orders with too few contexts to fill it. The order 2 cap changes no
-    // prediction: every order 2 key keeps a slot of its own (mix9_test.cpp).
+    // prediction: every order 2 key keeps a slot of its own (context_mix_test.cpp).
     [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
         if (table >= kOrderTables) return level;
         if (kRuns && kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
@@ -854,22 +800,21 @@ private:
     bool apms_skipped_ = false;              // whether the last predict() skipped the APMs
 };
 
-// The frozen models of codecs 3, 5, 6, 7, 8 and 9.
-using Mix9 = ContextMix<6, 23>;
-using Mix10 = ContextMix<7, 25>;
-using Mix10Flag = ContextMix<7, 25, true>;
-using Mix11 = ContextMix<7, 25, true, true, 6>;
-using Mix12 = ContextMix<7, 25, true, true, 0, true>;
-using Mix13 = ContextMix<7, 22, true, true, 0, true, true>;
+// The frozen models, by codec name: codecs 3, 5, 6, 7 and 8.
+using Mix9Model = ContextMix<6, 23>;
+using WordsModel = ContextMix<7, 25>;
+using Words2Model = ContextMix<7, 25, true>;
+using Words3Model = ContextMix<7, 25, true, true, 6>;
+using Words4Model = ContextMix<7, 25, true, true, 0, true>;
 
-static_assert(Predictor<Mix9> && Predictor<Mix10> && Predictor<Mix10Flag> && Predictor<Mix11> &&
-              Predictor<Mix12> && Predictor<Mix13>);
+static_assert(Predictor<Mix9Model> && Predictor<WordsModel> && Predictor<Words2Model> &&
+              Predictor<Words3Model> && Predictor<Words4Model>);
 // Without this, a hint whose signature drifted would leave the models short
 // of the concept, the coding loops would quietly stop calling it, and every
 // test of the output would still pass. The same holds for the flag.
-static_assert(Prefetching<Mix9> && Prefetching<Mix10> && Prefetching<Mix10Flag> &&
-              Prefetching<Mix11> && Prefetching<Mix12> && Prefetching<Mix13>);
-static_assert(!Flagging<Mix9> && !Flagging<Mix10> && Flagging<Mix10Flag> && Flagging<Mix11> &&
-              Flagging<Mix12> && Flagging<Mix13>);
+static_assert(Prefetching<Mix9Model> && Prefetching<WordsModel> && Prefetching<Words2Model> &&
+              Prefetching<Words3Model> && Prefetching<Words4Model>);
+static_assert(!Flagging<Mix9Model> && !Flagging<WordsModel> && Flagging<Words2Model> &&
+              Flagging<Words3Model> && Flagging<Words4Model>);
 
-}  // namespace cpress::model
+}  // namespace cpress::model::frozen

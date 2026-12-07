@@ -4,8 +4,8 @@
 #include "check.hpp"
 
 #include "model/context_table.hpp"
+#include "model/frozen/context_mix.hpp"
 #include "model/history_table.hpp"
-#include "model/mix9.hpp"
 #include "model/state_table.hpp"
 #include "model/table_allocator.hpp"
 
@@ -50,7 +50,7 @@ bool holds_training(const HistoryTable& table, int bits) {
 void test_a_context_keeps_its_slot() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed keeps the test reproducible.
     std::mt19937_64 rng(7);
-    HistoryTable table(model::Mix9::kMinLevel);
+    HistoryTable table(model::frozen::Mix9Model::kMinLevel);
     constexpr std::uint64_t kKey = 0xC0FFEE;
     table.select(kKey);
     const std::size_t slot = table.selected_slot();
@@ -83,7 +83,7 @@ std::array<std::uint64_t, 5> keys_in_one_bucket(const HistoryTable& table) {
 // least not in the first way. The fifth replaces the least-trained, and
 // gets its slot zeroed and with its own check; the other three keep theirs.
 void test_the_least_trained_slot_is_replaced() {
-    HistoryTable table(model::Mix9::kMinLevel);
+    HistoryTable table(model::frozen::Mix9Model::kMinLevel);
     const std::array<std::uint64_t, 5> keys = keys_in_one_bucket(table);
     constexpr std::array<int, 4> kTraining{3, 1, 4, 2};
 
@@ -114,7 +114,7 @@ void test_the_least_trained_slot_is_replaced() {
 void test_indices_are_in_range() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed keeps the test reproducible.
     std::mt19937_64 rng(9);
-    for (const int slot_bits : {HistoryTable::kMinSlotBits, model::Mix9::kMaxLevel}) {
+    for (const int slot_bits : {HistoryTable::kMinSlotBits, model::frozen::Mix9Model::kMaxLevel}) {
         HistoryTable table(slot_bits);
         CHECK(table.slot_count() == std::size_t{1} << slot_bits);
         CHECK(HistoryTable::memory_bytes(slot_bits) ==
@@ -138,7 +138,7 @@ void test_indices_are_in_range() {
 // The first slot of a table is aligned to a cache line, so every bucket is
 // exactly one: at the smallest table and the largest a model asks for.
 void test_buckets_are_cache_lines() {
-    for (const int slot_bits : {HistoryTable::kMinSlotBits, model::Mix9::kMaxLevel}) {
+    for (const int slot_bits : {HistoryTable::kMinSlotBits, model::frozen::Mix9Model::kMaxLevel}) {
         const HistoryTable table(slot_bits);
         CHECK(is_aligned(table.slot_address(0), model::kCacheLineBytes));
     }
@@ -150,7 +150,7 @@ void test_buckets_are_cache_lines() {
 void test_prefetch_and_select_find_one_bucket() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed keeps the test reproducible.
     std::mt19937_64 rng(11);
-    HistoryTable table(model::Mix9::kMinLevel);
+    HistoryTable table(model::frozen::Mix9Model::kMinLevel);
     bool same = true;
     auto check_key = [&](std::uint64_t key) {
         table.select(key);

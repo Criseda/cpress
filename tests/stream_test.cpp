@@ -14,7 +14,7 @@
 #include "cpress/stream.hpp"
 #include "itch/message_model.hpp"
 #include "itch/schema.hpp"
-#include "model/mix9.hpp"
+#include "model/frozen/context_mix.hpp"
 
 #include <algorithm>
 #include <array>
@@ -265,7 +265,7 @@ void test_crc32_in_pieces() {
 // Mix10Flag flags and prefetches, pairing each byte with the next across
 // an edge.
 void test_bitwise_block_edges_change_nothing() {
-    using Model = model::Mix10Flag;
+    using Model = model::frozen::Words2Model;
     const cpress::Bytes data = sample_text(3'000);
     cpress::Bytes whole;
     {

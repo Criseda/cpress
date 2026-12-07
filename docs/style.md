@@ -169,6 +169,10 @@ proves it in one of two ways:
      once. If the fastest of five is still more than 1% slower, it is
      slower. There is no third round.
 
+Do not change code to make the disassembly match. When it differs only
+because code moved (a compiler compiles a file's functions in another
+order, say), time it.
+
 callgrind can fail a change but never pass one. It counts instructions,
 and cpress's time is mostly memory: a change to layout or access order
 can leave the count unchanged and still be slower, and it runs on Linux

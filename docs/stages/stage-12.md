@@ -153,15 +153,23 @@ src/model/frozen/context_mix.hpp ContextMix as it was: codecs 3, 5 to 8
 - The frozen file arrives in two commits, so review can see the edits:
   first `mix9.hpp` moved as it is (git shows a pure rename), then the
   edits outside the class body, and only these: the header; the word
-  hashing replaced by an include of `word_hash.hpp`; the `Mix13` alias
-  removed; the other aliases renamed. None can change generated code;
-  the disassembly check confirms it.
+  hashing replaced by an include of `word_hash.hpp`; the namespace
+  `frozen`; the `Mix13` alias removed; the other aliases renamed. None
+  can change generated code; the disassembly check confirms it.
 
 - `Words5Model` keeps `Mix13`'s members in the same order, with the same
   types, the same inlining attributes and the same function boundaries,
   so that it compiles to the same code. It reads interface first: what
   it predicts from, `predict()`, `update()`, the lookahead, then sizes and
   data.
+- *Amended in 12b:* the same code under MSVC, but not under GCC. GCC
+  compiles a class's members where the class is defined and a
+  template's at the end of the file, and that order alone moved its
+  register allocation in 82 functions of `codecs.cpp`, codec 9's
+  `update()` among them and ITCH's too. Made a template of one unused
+  parameter, it matched; the owner chose the plain class, timed under
+  GCC, over code shaped for the disassembly (Same speed in
+  `docs/style.md`). The timings are in the pull request, #51.
 - The frozen file opens by saying it is frozen, which codecs it serves,
   that `Runs` is unused there and why it stays, and that
   `words5_model.hpp` is the model to read.

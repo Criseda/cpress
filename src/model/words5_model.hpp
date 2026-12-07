@@ -1,0 +1,731 @@
+// Words5Model: codec 9's model. It predicts each bit of the word stream
+// (text/word_transform.hpp) from many contexts, mixes the predictions in
+// two layers, and refines the mix.
+//
+//   orders 1-7      bit histories of the last 1 to 7 bytes, in RunTables,
+//                   read through state maps
+//   word, bigram    the word so far, and it with the word before
+//   long, short     the classes of the recent bytes (byte_classes.hpp)
+//   match           the byte that followed the last occurrence of the
+//                   recent bytes (MatchModel)
+//   bias            a constant input
+//
+//   mixers   three mix those 13 inputs, their weights chosen by the byte
+//            classes and match, by the last two bytes, and by the word; a
+//            final mixer mixes the three, its weights chosen by which
+//            orders' runs the byte is still on
+//   APMs     three refine the final mix, by the partial byte with the
+//            classes, with the previous byte, and with a hash of the last
+//            three bytes
+//   flag     while a long match runs, a byte can be coded as one decision,
+//            "the byte is the match's guess" (FlagModel)
+//
+// After each bit every part learns it, except that the first layer's
+// mixers skip a bit they predicted well, and the APMs one the mixers were
+// sure of.
+//
+// Lookahead: tables far larger than the cache are read at places that
+// depend on the byte before. prefetch_after() fetches the next byte's lines
+// from a copy of the model's state, by the same key functions, so a hint
+// cannot disagree with the model. Hints change no prediction.
+//
+// Memory: set by the level, two table bytes per byte of the stream; see
+// memory_bytes(). At most 1,426 MiB, at level 22.
+//
+// Technique: the lpaq class, after Matt Mahoney's lpaq1 (2007); byte
+// classes and per-bit weights after mcm; runs after paq8's run model.
+#pragma once
+
+#include "model/always_inline.hpp"
+#include "model/apm.hpp"
+#include "model/byte_classes.hpp"
+#include "model/context_table.hpp"
+#include "model/flag_model.hpp"
+#include "model/logistic.hpp"
+#include "model/match_model.hpp"
+#include "model/mixer.hpp"
+#include "model/predictor.hpp"
+#include "model/probability_map.hpp"
+#include "model/run_table.hpp"
+#include "model/word_hash.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+
+namespace cpress::model {
+
+class Words5Model {
+public:
+    // ---- What it predicts from ----
+
+    // The byte contexts: orders 1 to 7, one table each.
+    static constexpr std::size_t kOrderTables = 7;
+    static constexpr std::array<int, kOrderTables> kOrderOf{1, 2, 3, 4, 5, 6, 7};
+
+    // The tables: the orders, the word and bigram, the long and short class
+    // contexts. The inputs: their predictions, the match model's, the bias.
+    static constexpr std::size_t kTables = kOrderTables + 4;
+    static constexpr std::size_t kInputs = kTables + 2;
+
+    // The level sets the tables' size (memory_bytes()).
+    static constexpr int kMinLevel = 10;
+    static constexpr int kMaxLevel = 22;
+    static_assert(usable_slot_bits(3) > kMaxLevel, "only orders 1 and 2 are capped");
+
+    // ---- Coding ----
+
+    // Allocates everything for `level`, in [kMinLevel, kMaxLevel]. Throws
+    // std::bad_alloc if there is no memory.
+    explicit Words5Model(int level)
+        : tables_(make_tables(level, std::make_index_sequence<kTables>())),
+          maps_(make_maps(std::make_index_sequence<kTables>())),
+          match_(match_buffer_bits(level), match_hash_bits(level)),
+          mixer_(kWeightSets),
+          by_partial_byte_(kPartialByteContexts),
+          by_previous_byte_(kPreviousByteContexts),
+          flag_(flag_table_bits(level)) {
+        select_slots();
+    }
+
+    [[nodiscard]] std::uint32_t predict() noexcept {
+        Mixer<kInputs>::Stretched st{};
+        for (std::size_t i = 0; i < kTables; ++i) {
+            st[i] = stretch(maps_[i].p12(tables_[i].state(node_)));
+        }
+        st[kTables] = match_.predict(partial_);
+        st[kTables + 1] = kBiasStretch;
+        mixer_.select((byte_weight_set_ * kByteDone) + partial_);
+        std::uint32_t mixed = mixer_.mix(st);
+        mixed = mix_second_layer(st, mixed);
+        const std::int32_t mixed_st = stretch(mixed);
+        mixed_ = mixed;
+        apms_skipped_ = mixed_st > kApmSkipStretch || mixed_st < -kApmSkipStretch;
+        if (apms_skipped_) return mixed;
+
+        // Each term is in [kProbMin, kProbMax], so their mean is.
+        const std::uint32_t previous_byte = static_cast<std::uint32_t>(context_.history) & 0xFF;
+        const std::uint32_t refined = by_partial_byte_.refine(mixed_st, partial_byte_context());
+        const std::uint32_t refined_by_previous =
+            by_previous_byte_.refine(mixed_st, partial_ + (kByteDone * previous_byte));
+        const std::uint32_t refined_by_order3 =
+            layer_.by_order3.refine(mixed_st, (order3_hash_ * kByteDone) + partial_);
+        return (mixed + refined + refined_by_previous + refined_by_order3) / 4;
+    }
+
+    // Not inlined, for speed: inlined into both coding loops, GCC's loops
+    // ran about 10% slower. MSVC ignores the attribute.
+    [[gnu::noinline]] void update(int bit) noexcept {
+        assert(bit == 0 || bit == 1);
+        // A hint: this bit decides where the second APM (4 MiB) is read
+        // next.
+        by_previous_byte_.prefetch(next_previous_byte_context(bit));
+        prefetch_next_weight_set(bit);
+        learn_mix(bit);
+        for (std::size_t i = 0; i < kTables; ++i) {
+            maps_[i].update(bit);
+            tables_[i].update(node_, bit);
+        }
+        match_.update(bit);
+
+        node_ = (node_ * 2) + static_cast<std::uint32_t>(bit);
+        partial_ = (partial_ * 2) + static_cast<std::uint32_t>(bit);
+        if (node_ < kNibbleDone) return;
+
+        // A nibble is complete, and node_ is 16 + its value.
+        if (marker_ == kFirstNibble) {
+            marker_ = node_;  // exactly the second nibble's marker
+        } else {
+            settle_guess(partial_ - kByteDone);
+            push_byte(partial_ - kByteDone);
+            marker_ = kFirstNibble;
+            partial_ = 1;
+        }
+        // A byte's first slots wait for offer_flag(), so that a byte the
+        // flag codes never selects them.
+        if (marker_ != kFirstNibble) select_slots();
+        node_ = 1;
+    }
+
+    // ---- The flag (the Flagging concept, predictor.hpp) ----
+
+    // At a byte boundary: whether this byte starts with a flag. If not, its
+    // first slots are selected now.
+    [[nodiscard]] bool offer_flag() noexcept {
+        assert(node_ == 1 && marker_ == kFirstNibble);  // at a byte boundary
+        guess_.reset();
+        flag_coded_ = false;
+        if (match_.length() >= kFlagMinLength) {
+            guess_ = match_.predicted_byte(0);
+            flag_p12_ = flag_.predict(context_.history, *guess_, match_.length());
+            flag_coded_ = flag_p12_ >= kFlagGate;
+        }
+        if (!flag_coded_) select_slots();
+        return flag_coded_;
+    }
+
+    // The byte the flag claims, and P(the byte is it) as a p12. Only after
+    // offer_flag() returned true.
+    [[nodiscard]] std::uint32_t guess() const noexcept {
+        assert(flag_coded_ && guess_.has_value());
+        return *guess_;
+    }
+    [[nodiscard]] std::uint32_t predict_flag() const noexcept {
+        assert(flag_coded_);
+        return flag_p12_;
+    }
+
+    // The flag's outcome. A hit is the whole byte: it joins the context and
+    // the match, and nothing else learns it. A miss rules the guess out,
+    // and the byte's eight bits follow.
+    void update_flag(int hit) noexcept {
+        assert(flag_coded_ && (hit == 0 || hit == 1));
+        flag_.update(hit);
+        if (hit != 0) {
+            const std::uint32_t byte = *guess_;
+            guess_.reset();
+            push_byte(byte);
+            return;
+        }
+        select_slots();
+        excluded_ = guess_;
+    }
+
+    // Exclusion: after a flag that missed, the byte is not the guess, so
+    // once seven of its bits are the guess's, the eighth is certain. Before
+    // each bit: that bit, or nothing.
+    [[nodiscard]] std::optional<int> forced_bit() const noexcept {
+        // (kByteDone | guess) >> 1 is the guess's first seven bits after the
+        // leading 1: the partial byte once seven bits have agreed with it.
+        if (!excluded_.has_value() || partial_ != ((kByteDone | *excluded_) >> 1)) {
+            return std::nullopt;
+        }
+        return static_cast<int>(~*excluded_ & 1);
+    }
+
+    // ---- Contexts and keys ----
+
+    // What a byte's table keys are made of, besides the marker: the bytes
+    // before it, the words they spell, the two word keys (kept, since they
+    // change only from byte to byte), the byte classes and the word's
+    // length. A context is the initial one or the result of next_context().
+    struct ByteContext {
+        std::uint64_t history = 0;  // the last 8 bytes, newest in the low byte
+        words::Words words;
+        std::uint64_t word_key = words::word_key(0);         // the word table's, before the marker
+        std::uint64_t bigram_key = words::bigram_key(0, 0);  // the bigram table's, likewise
+        std::uint64_t classes = 0;                           // their history (byte_classes.hpp)
+        std::uint32_t word_length = 0;                       // letters since a non-letter
+    };
+
+    // The context of the byte after `byte`, if `context` is the context of
+    // `byte`. The word keys are derived from the words here and nowhere else.
+    [[nodiscard]] static constexpr ByteContext next_context(const ByteContext& context,
+                                                            std::uint32_t byte) noexcept {
+        assert(byte <= 0xFF);
+        const words::Words next = words::next_words(context.words, byte);
+        ByteContext after{.history = (context.history << 8) | byte,
+                          .words = next,
+                          .word_key = words::word_key(next.word),
+                          .bigram_key = words::bigram_key(next.word, next.previous)};
+        after.classes = classes::next_history(context.classes, byte);
+        after.word_length = words::is_letter(byte) ? context.word_length + 1 : 0;
+        return after;
+    }
+
+    // The key of every table in `context`, for the nibble `marker` names.
+    //
+    // Always inlined, for speed; plain `static constexpr` is the same. As a
+    // call, MSVC stored the keys narrow and read them back wide, which
+    // stalls (a failed store forward).
+    [[nodiscard]] CPRESS_ALWAYS_INLINE static constexpr std::array<std::uint64_t, kTables>
+    table_keys(const ByteContext& context, std::uint32_t marker) noexcept {
+        std::array<std::uint64_t, kTables> keys{};
+        for (std::size_t i = 0; i < kOrderTables; ++i) {
+            keys[i] = context_key(context.history, kOrderOf[i], marker);
+        }
+        keys[kWordTable] = with_marker(context.word_key, marker);
+        keys[kBigramTable] = with_marker(context.bigram_key, marker);
+        keys[kLongClassTable] = with_marker(classes::long_key(context.classes), marker);
+        keys[kShortClassTable] = with_marker(classes::short_key(context.classes), marker);
+        return keys;
+    }
+
+    // The marker of the second nibble of `byte`: the node its first nibble
+    // ends on (context_key()).
+    [[nodiscard]] static constexpr std::uint32_t second_nibble_marker(std::uint32_t byte) noexcept {
+        assert(byte <= 0xFF);
+        return kNibbleDone + (byte >> 4);
+    }
+
+    // ---- Hints: fetching memory early ----
+
+    // What coding the byte after `byte` will look up, if `byte` is the byte
+    // about to be coded and `next` the one after it: every table's key at
+    // both nibbles of `next`, and the context the match model will hash.
+    struct Lookahead {
+        std::array<std::uint64_t, kTables> first_nibble{};
+        std::array<std::uint64_t, kTables> second_nibble{};
+        ByteContext context;
+    };
+
+    // Computed from a copy of the model's state, by the functions the model
+    // itself selects with.
+    [[nodiscard]] Lookahead lookahead(std::uint32_t byte, std::uint32_t next) const noexcept {
+        const ByteContext after = next_context(context_, byte);
+        return {.first_nibble = table_keys(after, kFirstNibble),
+                .second_nibble = table_keys(after, second_nibble_marker(next)),
+                .context = after};
+    }
+
+    // A hint, and nothing else: fetches what coding the byte after `byte`
+    // will touch, if `byte` is the byte about to be coded and `next` the one
+    // after. Call it at a byte boundary. Changes nothing the model predicts.
+    void prefetch_after(std::uint32_t byte, std::uint32_t next) const noexcept {
+        assert(node_ == 1 && marker_ == kFirstNibble);  // at a byte boundary
+        const Lookahead ahead = lookahead(byte, next);
+        match_.prefetch_after(ahead.context.history);  // read as `byte` ends
+        for (std::size_t i = 0; i < kTables; ++i) tables_[i].prefetch(ahead.first_nibble[i]);
+        for (std::size_t i = 0; i < kTables; ++i) tables_[i].prefetch(ahead.second_nibble[i]);
+        // If the match runs on through `byte`, the flag of the byte after it
+        // will weigh the match's next guess. Without this, the flag's two
+        // reads cost what its skipped bytes save.
+        if (match_.length() != 0 && byte == match_.predicted_byte(0)) {
+            flag_.prefetch(ahead.context.history, match_.predicted_byte(1));
+        }
+    }
+
+    // prefetch_after() with the match model's guess for both bytes, if a
+    // match is running; otherwise nothing. Call it at a byte boundary.
+    void prefetch_from_match() const noexcept {
+        if (match_.length() == 0) return;
+        prefetch_after(match_.predicted_byte(0), match_.predicted_byte(1));
+    }
+
+    // A hint for a decoder, after each bit: `bits` of the byte are known.
+    // Some lookups depend on bits not yet decoded; each is fetched once only
+    // two candidates are left:
+    //   kSecondNibbleBits  both possible second-nibble buckets of every table
+    //   kNextByteBits      both possible next bytes' first buckets and match
+    //                      entries; not while a match runs, since
+    //                      prefetch_from_match() fetched for its guess
+    // Fetching four candidates a bit earlier was slower than none.
+    void prefetch_decoded(int bits) const noexcept {
+        if (bits == kSecondNibbleBits) {
+            for (const std::array<std::uint64_t, kTables>& keys : second_nibble_candidates()) {
+                for (std::size_t i = 0; i < kTables; ++i) tables_[i].prefetch(keys[i]);
+            }
+        } else if (bits == kNextByteBits && match_.length() == 0) {
+            for (const ByteContext& after : next_byte_candidates()) {
+                match_.prefetch_after(after.history);
+                const std::array<std::uint64_t, kTables> keys = table_keys(after, kFirstNibble);
+                for (std::size_t i = 0; i < kTables; ++i) tables_[i].prefetch(keys[i]);
+            }
+        }
+    }
+
+    // How many bits of a byte prefetch_decoded() waits for, each time.
+    static constexpr int kSecondNibbleBits = 3;
+    static constexpr int kNextByteBits = 7;
+
+    // In every table, the second nibble's key for each first nibble still
+    // possible when kSecondNibbleBits of it are known: the one whose last
+    // bit is 0, then the one whose last bit is 1.
+    [[nodiscard]] std::array<std::array<std::uint64_t, kTables>, 2> second_nibble_candidates()
+        const noexcept {
+        assert(marker_ == kFirstNibble && (node_ >> kSecondNibbleBits) == 1);
+        const std::uint32_t nibble = (node_ - (1U << kSecondNibbleBits)) * 2;
+        return {table_keys(context_, kNibbleDone + nibble),
+                table_keys(context_, kNibbleDone + nibble + 1)};
+    }
+
+    // The context after each byte still possible when kNextByteBits of it
+    // are known: the byte whose last bit is 0, then the one whose last bit
+    // is 1.
+    [[nodiscard]] std::array<ByteContext, 2> next_byte_candidates() const noexcept {
+        assert(marker_ != kFirstNibble && (partial_ >> kNextByteBits) == 1);
+        const std::uint32_t byte = (partial_ - (1U << kNextByteBits)) * 2;
+        return {next_context(context_, byte), next_context(context_, byte + 1)};
+    }
+
+    // ---- Sizes ----
+
+    // The smallest level giving about two table bytes per input byte.
+    [[nodiscard]] static constexpr int level_for_size(std::uint64_t size) noexcept {
+        for (int level = kMinLevel; level < kMaxLevel; ++level) {
+            if (sized_tables_bytes(level) / 2 >= size) return level;
+        }
+        return kMaxLevel;
+    }
+
+    // The match buffer is a quarter of what one order table would have at
+    // the level as slots; its hash table has half as many entries.
+    [[nodiscard]] static constexpr int match_buffer_bits(int level) noexcept {
+        return level + 2;
+    }
+    [[nodiscard]] static constexpr int match_hash_bits(int level) noexcept {
+        return level - 1;
+    }
+
+    // log2 of the slots of order 1 or 2's table at `level`: the level,
+    // capped for orders with too few contexts to fill it, and order 2 at
+    // kRunOrder2SlotBits. The order 2 cap changes no prediction: every
+    // order 2 key keeps a slot of its own (context_mix_test.cpp).
+    [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
+        if (table >= kOrderTables) return level;
+        if (kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
+        return std::min(level, usable_slot_bits(kOrderOf[table]));
+    }
+
+    // Order 2 has at most 2^19 slots; more gains almost nothing.
+    static constexpr int kRunOrder2SlotBits = 19;
+
+    // Each sized table's MiB at kMaxLevel (orders 3-7, word, bigram, long
+    // and short classes), tuned on enwik8. Each halves for each level below.
+    static constexpr std::array<std::uint64_t, 9> kRunTableMiB{64, 112, 216, 216, 216,
+                                                               64, 192, 128, 24};
+    static constexpr std::size_t kFirstSizedTable = 2;
+    static_assert(kTables == kFirstSizedTable + kRunTableMiB.size() &&
+                  kOrderOf[kFirstSizedTable] == 3);
+
+    // The bytes of table `table` at `level`.
+    [[nodiscard]] static constexpr std::uint64_t table_bytes(std::size_t table,
+                                                             int level) noexcept {
+        assert(level >= kMinLevel && level <= kMaxLevel);
+        if (table < kFirstSizedTable) {
+            return (std::uint64_t{1} << table_slot_bits(table, level)) * RunTable::kSlotBytes;
+        }
+        constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+        return (kRunTableMiB[table - kFirstSizedTable] * kMiB) >> (kMaxLevel - level);
+    }
+
+    // The bytes of every table but orders 1 and 2 at `level`.
+    [[nodiscard]] static constexpr std::uint64_t sized_tables_bytes(int level) noexcept {
+        std::uint64_t bytes = 0;
+        for (std::size_t table = kFirstSizedTable; table < kTables; ++table) {
+            bytes += table_bytes(table, level);
+        }
+        return bytes;
+    }
+
+    // log2 of each flag table's entries at `level`.
+    [[nodiscard]] static constexpr int flag_table_bits(int level) noexcept {
+        return level - 3;
+    }
+
+    // Bytes a model at `level` allocates: every table, buffer, map and
+    // weight.
+    [[nodiscard]] static constexpr std::uint64_t memory_bytes(int level) noexcept {
+        std::uint64_t bytes = 0;
+        for (std::size_t table = 0; table < kTables; ++table) {
+            bytes += RunTable::memory_bytes(table_bytes(table, level));
+            bytes += ProbabilityMap::memory_bytes(kStateCount);
+        }
+        bytes += MatchModel::memory_bytes(match_buffer_bits(level), match_hash_bits(level));
+        bytes += Apm::memory_bytes(kPartialByteContexts);
+        bytes += Apm::memory_bytes(kPreviousByteContexts);
+        bytes += Mixer<kInputs, true>::memory_bytes(kWeightSets);
+        bytes += Flag::memory_bytes(flag_table_bits(level));
+        bytes += SecondLayer::memory_bytes();
+        return bytes;
+    }
+
+    // ---- For tests ----
+
+    using Table = RunTable;
+
+    [[nodiscard]] const ByteContext& context() const noexcept {
+        return context_;
+    }
+    [[nodiscard]] const Table& table(std::size_t i) const noexcept {
+        return tables_[i];
+    }
+
+private:
+    // ---- Tuning ----
+
+    // The flag is consulted while a match has agreed this many bytes...
+    static constexpr std::uint32_t kFlagMinLength = 12;
+    // ...and coded if FlagModel gives the guess this p12 or more: 95%.
+    static constexpr std::uint32_t kFlagGate = 3900;
+    // The APMs are skipped when the mixer is over 99.7% sure.
+    static constexpr std::int32_t kApmSkipStretch = 1500;
+    // The mixer does not learn from a bit it missed by less than this.
+    static constexpr std::uint32_t kMixerSkipError = 20;
+    // The bias input: one unit of ln odds, always.
+    static constexpr std::int32_t kBiasStretch = kStretchOne;
+
+    // ---- The mixers' and APMs' contexts ----
+
+    // A partial byte is 1 to 255: the bits so far, after a leading 1.
+    static constexpr std::uint32_t kByteDone = 0x100;
+    static constexpr std::size_t kClassPairs =
+        std::size_t{classes::kClassCount} * classes::kClassCount;
+
+    // The first mixer's weight sets: one per class of the last two bytes,
+    // match length class and partial byte, chosen per bit.
+    static constexpr std::size_t kByteWeightSets = kClassPairs * MatchModel::kMixerContexts;
+    static constexpr std::size_t kWeightSets = kByteWeightSets * kByteDone;
+
+    // The APMs' contexts: the partial byte with the classes of the last two
+    // bytes; and the partial byte with the previous byte.
+    static constexpr std::size_t kPartialByteContexts = kByteDone * kClassPairs;
+    static constexpr std::size_t kPreviousByteContexts = std::size_t{256} * kByteDone;
+
+    // The second layer: two more mixers, by a hash of the last two bytes and
+    // by word length, last byte's class and match length; a final mixer of
+    // all three; a third APM by a hash of the last three bytes. All also by
+    // the partial byte, and every mixer's rate decays.
+    static constexpr int kHashBits = 12;
+    static constexpr std::size_t kHashes = std::size_t{1} << kHashBits;
+    static constexpr std::uint32_t kWordLengthClasses = 6;
+    static constexpr std::size_t kWordSets =
+        std::size_t{kWordLengthClasses} * classes::kClassCount * MatchModel::kMixerContexts;
+    static constexpr std::size_t kLayerInputs = 3;
+
+    // The final mixer's sets are also chosen by run_selection(): none, or
+    // the highest order 3-7 whose run the byte is on, its count class, and
+    // whether a second order's run is on it too.
+    static constexpr std::size_t kRunOrders = kOrderTables - kFirstSizedTable;
+    static constexpr std::size_t kRunCountClasses = 3;
+    static constexpr std::size_t kRunSelections = 1 + (2 * kRunOrders * kRunCountClasses);
+    static constexpr std::size_t kFinalSets = kRunSelections * kByteDone;
+
+    // Knuth's multiplicative hash constant, 2^32 over the golden ratio.
+    static constexpr std::uint32_t kGoldenRatio32 = 0x9E3779B1U;
+
+    // A kHashBits multiplicative hash of the low 32 bits of `bytes`.
+    [[nodiscard]] static constexpr std::size_t hash_bytes(std::uint64_t bytes) noexcept {
+        return (static_cast<std::uint32_t>(bytes) * kGoldenRatio32) >> (32 - kHashBits);
+    }
+
+    // A word's length, 0 to kWordLengthClasses - 1: no letters, 1, 2, 3 or
+    // 4, 5 or 6, 7 or more.
+    [[nodiscard]] static constexpr std::uint32_t word_length_class(std::uint32_t length) noexcept {
+        if (length < 3) return length;
+        if (length < 5) return 3;
+        return length < 7 ? 4 : 5;
+    }
+
+    struct SecondLayer {
+        Mixer<kInputs, true> by_order2{kHashes * kByteDone};
+        Mixer<kInputs, true> by_word{kWordSets * kByteDone};
+        Mixer<kLayerInputs, true> final_mixer{kFinalSets};
+        Apm by_order3{kHashes * kByteDone};
+
+        [[nodiscard]] static constexpr std::uint64_t memory_bytes() noexcept {
+            return Mixer<kInputs, true>::memory_bytes(kHashes * kByteDone) +
+                   Mixer<kInputs, true>::memory_bytes(kWordSets * kByteDone) +
+                   Mixer<kLayerInputs, true>::memory_bytes(kFinalSets) +
+                   Apm::memory_bytes(kHashes * kByteDone);
+        }
+    };
+
+    // ---- The tables ----
+
+    // The marker of a first-nibble slot; see context_key().
+    static constexpr std::uint32_t kFirstNibble = 0;
+
+    static constexpr std::size_t kWordTable = kOrderTables;
+    static constexpr std::size_t kBigramTable = kOrderTables + 1;
+    static constexpr std::size_t kLongClassTable = kOrderTables + 2;
+    static constexpr std::size_t kShortClassTable = kOrderTables + 3;
+
+    // The flag model; its mixer's rate decays.
+    using Flag = BasicFlagModel<true>;
+
+    template <std::size_t... Index>
+    [[nodiscard]] static std::array<RunTable, kTables> make_tables(
+        int level, std::index_sequence<Index...> /*tables*/) {
+        assert(level >= kMinLevel && level <= kMaxLevel);
+        return {RunTable(table_bytes(Index, level))...};
+    }
+
+    template <std::size_t... Index>
+    [[nodiscard]] static std::array<ProbabilityMap, kTables> make_maps(
+        std::index_sequence<Index...> /*tables*/) {
+        return {(static_cast<void>(Index), make_state_map())...};
+    }
+
+    // A word key with a marker, as context_key() builds the key of a byte
+    // context.
+    [[nodiscard]] static constexpr std::uint64_t with_marker(std::uint64_t key,
+                                                             std::uint32_t marker) noexcept {
+        return (key << kMarkerBits) | marker;
+    }
+
+    // Points every table at its slot for the nibble about to be coded, and
+    // classes the runs selected.
+    void select_slots() noexcept {
+        const std::array<std::uint64_t, kTables> keys = table_keys(context_, marker_);
+        for (std::size_t i = 0; i < kTables; ++i) tables_[i].select(keys[i]);
+        select_runs();
+    }
+
+    // ---- Mixing ----
+
+    // The first APM's context: the partial byte and the classes of the last
+    // two bytes.
+    [[nodiscard]] std::size_t partial_byte_context() const noexcept {
+        return partial_ + (std::size_t{kByteDone} * classes::last_two(context_.classes));
+    }
+
+    // A hint: fetches the weight sets and third APM curve the next bit
+    // selects, if it is in this byte.
+    void prefetch_next_weight_set(int bit) const noexcept {
+        const std::uint32_t partial = (partial_ * 2) + static_cast<std::uint32_t>(bit);
+        if (partial >= kByteDone) return;
+        mixer_.prefetch((byte_weight_set_ * kByteDone) + partial);
+        layer_.by_order2.prefetch((order2_hash_ * kByteDone) + partial);
+        layer_.by_word.prefetch((word_set_ * kByteDone) + partial);
+        layer_.by_order3.prefetch((order3_hash_ * kByteDone) + partial);
+    }
+
+    // The second layer: its two mixers mix `st`, and the final mixer mixes
+    // their outputs with `first`, the first mixer's.
+    [[nodiscard]] std::uint32_t mix_second_layer(const Mixer<kInputs>::Stretched& st,
+                                                 std::uint32_t first) noexcept {
+        layer_.by_order2.select((order2_hash_ * kByteDone) + partial_);
+        layer_.by_word.select((word_set_ * kByteDone) + partial_);
+        layer_.final_mixer.select((run_selection() * kByteDone) + partial_);
+        const std::uint32_t by_order2 = layer_.by_order2.mix(st);
+        const std::uint32_t by_word = layer_.by_word.mix(st);
+        return layer_.final_mixer.mix({stretch(first), stretch(by_order2), stretch(by_word)});
+    }
+
+    // The second APM's context for the bit after `bit`, as predict() will
+    // compute it.
+    [[nodiscard]] std::size_t next_previous_byte_context(int bit) const noexcept {
+        const std::uint32_t partial = (partial_ * 2) + static_cast<std::uint32_t>(bit);
+        if (partial >= kByteDone) return 1 + (kByteDone * (partial - kByteDone));
+        const std::uint32_t previous_byte = static_cast<std::uint32_t>(context_.history) & 0xFF;
+        return partial + (kByteDone * previous_byte);
+    }
+
+    // The mixers and the APMs learn the bit, from what predict() left. The
+    // first layer's mixers skip a bit predicted within kMixerSkipError; the
+    // final mixer learns every bit; the APMs skip a bit predict() did not
+    // give them.
+    void learn_mix(int bit) noexcept {
+        const std::uint32_t error = bit != 0 ? kProbOne - mixed_ : mixed_;
+        if (error >= kMixerSkipError) {
+            mixer_.update(bit);
+            layer_.by_order2.update(bit);
+            layer_.by_word.update(bit);
+        }
+        layer_.final_mixer.update(bit);
+        if (apms_skipped_) return;
+        by_partial_byte_.update(bit);
+        by_previous_byte_.update(bit);
+        layer_.by_order3.update(bit);
+    }
+
+    // ---- Runs ----
+
+    // Each order's selection for this nibble, 0 without a run. For speed: a
+    // run's count is fixed for the nibble, so it is classed once here, and
+    // run_selection() only asks which runs are on path.
+    void select_runs() noexcept {
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::uint32_t count = tables_[kFirstSizedTable + order].run_count();
+            run_selections_[order] =
+                count == 0 ? 0 : 1 + (order * kRunCountClasses) + run_count_class(count);
+        }
+    }
+
+    // The final mixer's selection for this bit. 0 if no run of orders 3-7
+    // is on its path (its state at the node is not 0); otherwise the highest
+    // one's order and count class, and whether another is too.
+    [[nodiscard]] std::size_t run_selection() const noexcept {
+        // Branch-free, for speed: whether a run is on path is hard to
+        // predict. `&` for `&&`; orders rise, so the last on path is highest.
+        std::size_t selection = 0;
+        std::size_t on_path = 0;
+        for (std::size_t order = 0; order < kRunOrders; ++order) {
+            const std::size_t run = run_selections_[order];
+            const std::size_t on =
+                static_cast<std::size_t>(run != 0) &
+                static_cast<std::size_t>(tables_[kFirstSizedTable + order].state(node_) != 0);
+            on_path += on;
+            selection = on != 0 ? run : selection;
+        }
+        return on_path > 1 ? selection + (kRunOrders * kRunCountClasses) : selection;
+    }
+
+    // A run's count, seen once, two or three times, or four or more.
+    [[nodiscard]] static constexpr std::size_t run_count_class(std::uint32_t count) noexcept {
+        if (count == 1) return 0;
+        return count < 4 ? 1 : 2;
+    }
+
+    // ---- Byte boundaries ----
+
+    // At the end of a byte coded bit by bit. A guess the flag weighed but
+    // did not code still teaches FlagModel whether it was right; a coded
+    // flag learned at update_flag(). Either way, exclusion ends.
+    void settle_guess(std::uint32_t byte) noexcept {
+        if (guess_.has_value() && !flag_coded_) flag_.update(byte == *guess_ ? 1 : 0);
+        guess_.reset();
+        excluded_.reset();
+    }
+
+    // A whole byte has been coded: it joins the context and the match model,
+    // and picks the weight sets for the byte after it, which depend on the
+    // match the byte left running.
+    void push_byte(std::uint32_t byte) noexcept {
+        context_ = next_context(context_, byte);
+        match_.push_byte(context_.history);
+        byte_weight_set_ = (MatchModel::kMixerContexts * classes::last_two(context_.classes)) +
+                           match_.mixer_context();
+        order2_hash_ = hash_bytes(context_.history & 0xFFFF);
+        order3_hash_ = hash_bytes(context_.history & 0xFFFFFF);
+        const std::uint32_t length = word_length_class(context_.word_length);
+        word_set_ = (((length * classes::kClassCount) + classes::class_of(byte)) *
+                     MatchModel::kMixerContexts) +
+                    match_.mixer_context();
+    }
+
+    // ---- Data ----
+    // In this order for the machine code: codec 9's code was laid out with
+    // it, and a member moved moves every offset after it.
+
+    std::array<RunTable, kTables> tables_;      // the orders, word, bigram, class tables
+    std::array<ProbabilityMap, kTables> maps_;  // the state map of each table
+    MatchModel match_;
+    Mixer<kInputs, true> mixer_;
+    Apm by_partial_byte_;              // APM 1
+    Apm by_previous_byte_;             // APM 2
+    ByteContext context_;              // of the byte being coded
+    std::size_t byte_weight_set_ = 0;  // this byte's first-mixer sets, over kByteDone
+    SecondLayer layer_;
+    std::size_t order2_hash_ = 0;  // this byte's other two weight sets
+    std::size_t word_set_ = 0;     // and its third APM's context, over kByteDone
+    std::size_t order3_hash_ = 0;
+    std::array<std::size_t, kRunOrders> run_selections_{};  // select_runs()'s, for this nibble
+    std::uint32_t marker_ = kFirstNibble;  // which nibble is being coded; see context_key()
+    std::uint32_t node_ = 1;               // position in that nibble's tree, 1 to 15
+    std::uint32_t partial_ = 1;            // the byte's bits so far, after a leading 1
+
+    // The flag's state.
+    Flag flag_;
+    std::optional<std::uint32_t> guess_;     // the guess FlagModel weighed for this byte
+    std::optional<std::uint32_t> excluded_;  // the guess a coded flag ruled out
+    std::uint32_t flag_p12_ = 0;             // FlagModel's P(the byte is the guess)
+    bool flag_coded_ = false;                // whether this byte started with a flag
+    std::uint32_t mixed_ = kProbOne / 2;     // the final mixer's last output
+    bool apms_skipped_ = false;              // whether the last predict() skipped the APMs
+};
+
+static_assert(Words5Model::flag_table_bits(Words5Model::kMinLevel) >= FlagModel::kMinTableBits);
+static_assert(Predictor<Words5Model>);
+// Without these, a hint or the flag whose signature drifted would leave the
+// model short of the concept, the coding loops would quietly stop calling
+// it, and every test of the output would still pass.
+static_assert(Prefetching<Words5Model>);
+static_assert(Flagging<Words5Model>);
+
+}  // namespace cpress::model
