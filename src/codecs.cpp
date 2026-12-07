@@ -5,17 +5,16 @@
 #include "cpress/cpress.hpp"
 #include "cpress/stream.hpp"
 #include "little_endian.hpp"
-#include "model/frozen/context_mix.hpp"
 #include "model/words5_model.hpp"
 #include "text/word_transform.hpp"
 
-// CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, for the decompressor
-// sent to the Large Text Compression Benchmark, which counts its zipped
-// source. Every other codec needs only what codec 9 does.
-#ifndef CPRESS_TEXT_ONLY
+// CPRESS_LTCB_BUILD builds codecs 0 and 9 only: the decompressor sent to
+// the Large Text Compression Benchmark, which counts its zipped source.
+#ifndef CPRESS_LTCB_BUILD
 #include "codec/messages.hpp"
 #include "itch/message_model.hpp"
 #include "itch/order_table.hpp"
+#include "model/frozen/context_mix.hpp"
 #include "model/mix6.hpp"
 #include "model/order0.hpp"
 #endif
@@ -48,7 +47,7 @@ void stored_decode(ByteView payload, std::uint64_t original_size, Bytes& output)
     output.insert(output.end(), payload.begin(), payload.end());
 }
 
-// Codecs 2 to 8: models with a memory level. The payload starts with the
+// Codecs 2 to 9: models with a memory level. The payload starts with the
 // level byte. The encoder chooses it from the input size; the decoder takes
 // whatever the archive states. Written once for every such model.
 
@@ -114,10 +113,10 @@ void levelled_decode(ByteView payload, std::uint64_t original_size, Bytes& outpu
     codec::decode_bitwise(predictor, payload.subspan(kLevelBytes), original_size, output);
 }
 
+#ifndef CPRESS_LTCB_BUILD
 // Codec 3: bit histories, a match model, word contexts and two APMs.
 constexpr std::string_view kMix9Name = "mix9";
 
-#ifndef CPRESS_TEXT_ONLY
 // Codec 2: orders 1 to 6, mixed.
 constexpr std::string_view kMix6Name = "mix6";
 
@@ -172,10 +171,12 @@ void itch_decode(ByteView payload, std::uint64_t original_size, Bytes& output) {
 // Both directions stream, holding only the model. The encoder reads its
 // input three times: to choose the dictionary, to measure the stream, and
 // to code it.
+#ifndef CPRESS_LTCB_BUILD
 constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
 constexpr std::string_view kWordsLayerName = "words4";
+#endif
 constexpr std::string_view kWordsRunName = "words5";
 constexpr std::size_t kStreamSizeBytes = 8;
 
@@ -268,7 +269,7 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .summary = "no compression (stage 0 placeholder)",
      .encode = &stored_encode,
      .decode = &stored_decode},
-#ifndef CPRESS_TEXT_ONLY
+#ifndef CPRESS_LTCB_BUILD
     // Codec 1: order-0 bitwise model. Frozen at v0.1: its output is permanent.
     {.id = 1,
      .name = "order0",
@@ -281,7 +282,6 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .summary = "orders 1-6, logistic mixing",
      .encode = &levelled_encode<model::Mix6, kMix6Name>,
      .decode = &levelled_decode<model::Mix6, kMix6Name>},
-#endif
     // Codec 3: orders 1 to 6, words and a match model, mixed and refined.
     // Frozen at v0.3: its output is permanent.
     {.id = 3,
@@ -289,7 +289,6 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .summary = "bit histories, match model, word contexts, APM",
      .encode = &levelled_encode<model::frozen::Mix9Model, kMix9Name>,
      .decode = &levelled_decode<model::frozen::Mix9Model, kMix9Name>},
-#ifndef CPRESS_TEXT_ONLY
     // Codec 4: ITCH 5.0 messages against an order table. Frozen at v0.5:
     // its output is permanent.
     {.id = 4,
@@ -299,7 +298,6 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .decode = &itch_decode,
      .encode_stream = &itch_encode_stream,
      .decode_stream = &itch_decode_stream},
-#endif
     // Codec 5: a dictionary of the input's words, then mix9's model with
     // order 7. Frozen at v1.1: its output is permanent.
     {.id = 5,
@@ -336,6 +334,7 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .decode = &words_decode<model::frozen::Words4Model, kWordsLayerName>,
      .encode_stream = &words_encode_stream<model::frozen::Words4Model, kWordsLayerName>,
      .decode_stream = &words_decode_stream<model::frozen::Words4Model, kWordsLayerName>},
+#endif
     // Codec 9: codec 8 with run tables, in a quarter of the memory. Frozen
     // at v1.5: its output is permanent.
     {.id = 9,
@@ -353,7 +352,7 @@ static_assert(std::ranges::any_of(kCodecs,
 
 }  // namespace
 
-#ifndef CPRESS_TEXT_ONLY
+#ifndef CPRESS_LTCB_BUILD
 namespace itch {
 
 std::uint64_t evictions_recorded() noexcept {

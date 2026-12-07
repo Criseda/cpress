@@ -54,3 +54,32 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+  # The decompressor sent to the Large Text Compression Benchmark: the
+  # source bench/ltcb_source.sh gathers, built by its BUILD.txt's line, so
+  # that neither can rot.
+  ltcb-build:
+    name: ltcb-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Gather the source
+        run: bench/ltcb_source.sh ci ltcb
+
+      - name: Build by BUILD.txt's line, and with the project's warnings
+        working-directory: ltcb
+        run: |
+          line=$(grep '^  g++' BUILD.txt)
+          sh -c "$line -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror"
+          sh -c "$line"
+
+      - name: Codecs 0 and 9 only, and a text round trip
+        working-directory: ltcb
+        run: |
+          ./cpress codecs
+          test "$(./cpress codecs | wc -l)" -eq 2
+          cp ../README.md text
+          ./cpress c text
+          ./cpress d text.cpz restored
+          cmp text restored
