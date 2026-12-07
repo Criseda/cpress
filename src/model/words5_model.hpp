@@ -24,10 +24,11 @@
 // mixers skip a bit they predicted well, and the APMs one the mixers were
 // sure of.
 //
-// Lookahead: tables far larger than the cache are read at places that
-// depend on the byte before. prefetch_after() fetches the next byte's lines
-// from a copy of the model's state, by the same key functions, so a hint
-// cannot disagree with the model. Hints change no prediction.
+// Each part, in the order the code runs, and what it is worth: "How
+// `words5` works" in docs/write-up.md.
+//
+// Lookahead: hints fetch memory early and change no prediction ("Ahead
+// of time: hints").
 //
 // Memory: set by the level, two table bytes per byte of the stream; see
 // memory_bytes(). At most 1,426 MiB, at level 22.

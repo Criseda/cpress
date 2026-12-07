@@ -60,7 +60,8 @@ orders instead of by its 64-bit number:
 
 **[How cpress works](docs/write-up.md)** explains every part from the
 coder up, with diagrams, for readers new to compression and readers who
-know it: what each part is worth, where cpress sits among other
+know it: what each part is worth, [how the default codec works part by
+part](docs/write-up.md#7-how-words5-works), where cpress sits among other
 compressors, why it is not a language model, and every measurement with
 the commit that made it.
 
