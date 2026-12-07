@@ -167,9 +167,9 @@ int predicted_after_gap(int buffer_bits, int hash_bits, std::size_t block_size, 
 // touch only a few of its slots); one still in the buffer is. With ASan
 // this also shows that wrapping round the buffer reads nothing outside it.
 void test_nothing_older_than_the_buffer_is_used() {
-    constexpr int kLevel = model::Mix9::kMinLevel;
-    constexpr int kBuffer = model::Mix9::match_buffer_bits(kLevel);
-    constexpr int kHash = model::Mix9::match_hash_bits(kLevel);
+    constexpr int kLevel = model::frozen::Mix9Model::kMinLevel;
+    constexpr int kBuffer = model::frozen::Mix9Model::match_buffer_bits(kLevel);
+    constexpr int kHash = model::frozen::Mix9Model::match_hash_bits(kLevel);
     constexpr std::size_t kBufferSize = std::size_t{1} << kBuffer;
     constexpr std::size_t kBlock = 100;
     CHECK(predicted_after_gap(kBuffer, kHash, kBlock, kBufferSize / 2) > 0);

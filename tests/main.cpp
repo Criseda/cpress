@@ -32,7 +32,8 @@ int main(int argc, char** argv) {
     run_run_table_tests();
     run_match_model_tests();
     run_apm_tests();
-    run_mix9_tests();
+    run_context_mix_tests();
+    run_words5_model_tests();
     run_flag_model_tests();
     run_golden_tests();
     run_itch_schema_tests();

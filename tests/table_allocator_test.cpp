@@ -21,8 +21,8 @@ namespace {
 
 using model::kCacheLineBytes;
 using model::kLargePageBytes;
-using model::Mix9;
 using model::TableAllocator;
+using model::frozen::Mix9Model;
 
 // Refuses large pages while it lives, so a test can take the path a
 // platform without them takes. It owns a global setting, so it can be
@@ -151,9 +151,9 @@ constexpr int kLargePageLevel = 17;
 static_assert(model::HistoryTable::memory_bytes(kLargePageLevel) >= kLargePageBytes);
 static_assert(model::HistoryTable::memory_bytes(kLargePageLevel - 1) < kLargePageBytes);
 
-Mix9 make_model_without_large_pages(int level) {
+Mix9Model make_model_without_large_pages(int level) {
     const LargePagesRefused refused;
-    return Mix9(level);
+    return Mix9Model(level);
 }
 
 // Large pages change where memory is, not what it holds: a model built on
@@ -161,8 +161,8 @@ Mix9 make_model_without_large_pages(int level) {
 // at every bit, over text and over random bytes.
 void test_refused_large_pages_change_no_prediction() {
     for (const cpress::Bytes& data : {sample_text(4096), random_bytes(4096, 31)}) {
-        Mix9 granted(kLargePageLevel);
-        Mix9 refused = make_model_without_large_pages(kLargePageLevel);
+        Mix9Model granted(kLargePageLevel);
+        Mix9Model refused = make_model_without_large_pages(kLargePageLevel);
         CHECK(predictions(granted, data) == predictions(refused, data));
     }
 }

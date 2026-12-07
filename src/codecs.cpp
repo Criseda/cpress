@@ -6,6 +6,7 @@
 #include "cpress/stream.hpp"
 #include "little_endian.hpp"
 #include "model/frozen/context_mix.hpp"
+#include "model/words5_model.hpp"
 #include "text/word_transform.hpp"
 
 // CPRESS_TEXT_ONLY builds without codecs 1, 2 and 4, for the decompressor
@@ -286,8 +287,8 @@ constexpr auto kCodecs = std::to_array<Codec>({
     {.id = 3,
      .name = kMix9Name,
      .summary = "bit histories, match model, word contexts, APM",
-     .encode = &levelled_encode<model::Mix9, kMix9Name>,
-     .decode = &levelled_decode<model::Mix9, kMix9Name>},
+     .encode = &levelled_encode<model::frozen::Mix9Model, kMix9Name>,
+     .decode = &levelled_decode<model::frozen::Mix9Model, kMix9Name>},
 #ifndef CPRESS_TEXT_ONLY
     // Codec 4: ITCH 5.0 messages against an order table. Frozen at v0.5:
     // its output is permanent.
@@ -299,51 +300,51 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .encode_stream = &itch_encode_stream,
      .decode_stream = &itch_decode_stream},
 #endif
-    // Codec 5: a dictionary of the input's words, then Mix10. Frozen at
-    // v1.1: its output is permanent.
+    // Codec 5: a dictionary of the input's words, then mix9's model with
+    // order 7. Frozen at v1.1: its output is permanent.
     {.id = 5,
      .name = kWordsName,
      .summary = "a dictionary of the input's words, then mix9 with order 7",
-     .encode = &words_encode<model::Mix10, kWordsName>,
-     .decode = &words_decode<model::Mix10, kWordsName>,
-     .encode_stream = &words_encode_stream<model::Mix10, kWordsName>,
-     .decode_stream = &words_decode_stream<model::Mix10, kWordsName>},
+     .encode = &words_encode<model::frozen::WordsModel, kWordsName>,
+     .decode = &words_decode<model::frozen::WordsModel, kWordsName>,
+     .encode_stream = &words_encode_stream<model::frozen::WordsModel, kWordsName>,
+     .decode_stream = &words_decode_stream<model::frozen::WordsModel, kWordsName>},
     // Codec 6: codec 5 with shortcuts. Frozen at v1.2: its output is
     // permanent.
     {.id = 6,
      .name = kWordsFlagName,
      .summary = "words, with a predicted-byte flag and skipped work",
-     .encode = &words_encode<model::Mix10Flag, kWordsFlagName>,
-     .decode = &words_decode<model::Mix10Flag, kWordsFlagName>,
-     .encode_stream = &words_encode_stream<model::Mix10Flag, kWordsFlagName>,
-     .decode_stream = &words_decode_stream<model::Mix10Flag, kWordsFlagName>},
+     .encode = &words_encode<model::frozen::Words2Model, kWordsFlagName>,
+     .decode = &words_decode<model::frozen::Words2Model, kWordsFlagName>,
+     .encode_stream = &words_encode_stream<model::frozen::Words2Model, kWordsFlagName>,
+     .decode_stream = &words_decode_stream<model::frozen::Words2Model, kWordsFlagName>},
     // Codec 7: codec 6 with byte classes, per-bit mixer weights and no
     // order 6. Frozen at v1.3: its output is permanent.
     {.id = 7,
      .name = kWordsClassName,
      .summary = "words2, with byte classes and mixer weights chosen per bit",
-     .encode = &words_encode<model::Mix11, kWordsClassName>,
-     .decode = &words_decode<model::Mix11, kWordsClassName>,
-     .encode_stream = &words_encode_stream<model::Mix11, kWordsClassName>,
-     .decode_stream = &words_decode_stream<model::Mix11, kWordsClassName>},
+     .encode = &words_encode<model::frozen::Words3Model, kWordsClassName>,
+     .decode = &words_decode<model::frozen::Words3Model, kWordsClassName>,
+     .encode_stream = &words_encode_stream<model::frozen::Words3Model, kWordsClassName>,
+     .decode_stream = &words_decode_stream<model::frozen::Words3Model, kWordsClassName>},
     // Codec 8: codec 7 with order 6 and a second layer of mixing. Frozen
     // at v1.4: its output is permanent.
     {.id = 8,
      .name = kWordsLayerName,
      .summary = "words3, with order 6 and a second layer of mixers and an APM",
-     .encode = &words_encode<model::Mix12, kWordsLayerName>,
-     .decode = &words_decode<model::Mix12, kWordsLayerName>,
-     .encode_stream = &words_encode_stream<model::Mix12, kWordsLayerName>,
-     .decode_stream = &words_decode_stream<model::Mix12, kWordsLayerName>},
+     .encode = &words_encode<model::frozen::Words4Model, kWordsLayerName>,
+     .decode = &words_decode<model::frozen::Words4Model, kWordsLayerName>,
+     .encode_stream = &words_encode_stream<model::frozen::Words4Model, kWordsLayerName>,
+     .decode_stream = &words_decode_stream<model::frozen::Words4Model, kWordsLayerName>},
     // Codec 9: codec 8 with run tables, in a quarter of the memory. Frozen
     // at v1.5: its output is permanent.
     {.id = 9,
      .name = kWordsRunName,
      .summary = "words4, with run entries in its tables, in a quarter of the memory",
-     .encode = &words_encode<model::Mix13, kWordsRunName>,
-     .decode = &words_decode<model::Mix13, kWordsRunName>,
-     .encode_stream = &words_encode_stream<model::Mix13, kWordsRunName>,
-     .decode_stream = &words_decode_stream<model::Mix13, kWordsRunName>},
+     .encode = &words_encode<model::Words5Model, kWordsRunName>,
+     .decode = &words_decode<model::Words5Model, kWordsRunName>,
+     .encode_stream = &words_encode_stream<model::Words5Model, kWordsRunName>,
+     .decode_stream = &words_decode_stream<model::Words5Model, kWordsRunName>},
 });
 
 // The default is one of them.

@@ -14,6 +14,7 @@
 #include "model/mix6.hpp"
 #include "model/order0.hpp"
 #include "model/predictor.hpp"
+#include "model/words5_model.hpp"
 #include "text/word_transform.hpp"
 
 #include <algorithm>
@@ -230,17 +231,20 @@ void test_decode_bitwise_limits() {
     check_decode_limits(decode, codec::kMaxExpansion, data, payload);
 
     // A Flagging model is held to its own, higher limit.
-    static_assert(codec::kMaxExpansionFor<model::Mix10Flag> == codec::kMaxFlaggedExpansion);
-    static_assert(codec::kMaxExpansionFor<model::Mix11> == codec::kMaxFlaggedExpansion);
-    static_assert(codec::kMaxExpansionFor<model::Mix12> == codec::kMaxFlaggedExpansion);
-    static_assert(codec::kMaxExpansionFor<model::Mix13> == codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::frozen::Words2Model> ==
+                  codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::frozen::Words3Model> ==
+                  codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::frozen::Words4Model> ==
+                  codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::Words5Model> == codec::kMaxFlaggedExpansion);
     const DecodePayload decode_flagged = [](cpress::ByteView coded, std::uint64_t size,
                                             cpress::Bytes& output) {
-        model::Mix10Flag predictor(model::Mix10Flag::kMinLevel);
+        model::frozen::Words2Model predictor(model::frozen::Words2Model::kMinLevel);
         codec::decode_bitwise(predictor, coded, size, output);
     };
     cpress::Bytes flagged_payload;
-    model::Mix10Flag encoder(model::Mix10Flag::kMinLevel);
+    model::frozen::Words2Model encoder(model::frozen::Words2Model::kMinLevel);
     codec::encode_bitwise(encoder, data, flagged_payload);
     check_decode_limits(decode_flagged, codec::kMaxFlaggedExpansion, data, flagged_payload);
 
@@ -800,15 +804,21 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_decode_messages_limits();
     test_expansion_ceiling();
     test_level_byte<model::Mix6>("mix6", &bitwise_payload_at<model::Mix6>);
-    test_level_byte<model::Mix9>("mix9", &bitwise_payload_at<model::Mix9>);
+    test_level_byte<model::frozen::Mix9Model>("mix9",
+                                              &bitwise_payload_at<model::frozen::Mix9Model>);
     test_level_byte<itch::MessageModel>("itch", &message_payload_at);
-    test_level_byte<model::Mix10>("words", &words_payload_at<model::Mix10>);
-    test_level_byte<model::Mix10Flag>("words2", &words_payload_at<model::Mix10Flag>);
-    test_level_byte<model::Mix11>("words3", &words_payload_at<model::Mix11>);
-    test_level_byte<model::Mix12>("words4", &words_payload_at<model::Mix12>);
-    test_level_byte<model::Mix13>("words5", &words_payload_at<model::Mix13>);
+    test_level_byte<model::frozen::WordsModel>("words",
+                                               &words_payload_at<model::frozen::WordsModel>);
+    test_level_byte<model::frozen::Words2Model>("words2",
+                                                &words_payload_at<model::frozen::Words2Model>);
+    test_level_byte<model::frozen::Words3Model>("words3",
+                                                &words_payload_at<model::frozen::Words3Model>);
+    test_level_byte<model::frozen::Words4Model>("words4",
+                                                &words_payload_at<model::frozen::Words4Model>);
+    test_level_byte<model::Words5Model>("words5", &words_payload_at<model::Words5Model>);
     test_decodes_any_level<model::Mix6>("mix6", &bitwise_payload_at<model::Mix6>);
-    test_decodes_any_level<model::Mix9>("mix9", &bitwise_payload_at<model::Mix9>);
+    test_decodes_any_level<model::frozen::Mix9Model>("mix9",
+                                                     &bitwise_payload_at<model::frozen::Mix9Model>);
     test_decodes_any_level<itch::MessageModel>("itch", &message_payload_at);
     test_itch_mixed_input();
     test_mutations();
