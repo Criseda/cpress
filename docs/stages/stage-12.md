@@ -191,6 +191,16 @@ zip leaves out `frozen/`, and every header codec 9 does not include. CI
 builds it on one compiler so it cannot rot. Measured: the zip's size, a
 GCC build from the zip restoring `enwik9` exactly.
 
+*As done:* `bench/ltcb_source.sh <version> <dir>` copies the files the
+build reads, as `g++ -MM` lists them (38), and writes `BUILD.txt`; CI's
+`ltcb-build` job builds them by its line, with and without the project's
+warnings, and round-trips a text. At 1.6 the zip is 88,463 bytes (was
+88,865), and its GCC 13.3 build restored `enwik9` exactly. The normal
+build's code is unchanged (MSVC and GCC, against 12b). The benchmark's
+build, words5 on e30, against main's `CPRESS_TEXT_ONLY` build, both by
+`BUILD.txt`'s line, fastest of three: GCC 980.3 / 1004.3 -> 958.0 /
+1001.9 ns/B, MSVC 859.4 / 927.9 -> 851.8 / 932.9.
+
 **12d. The findings the owner picked in 12a,** each under the same
 rules: same bytes, same speed. The list is fixed when 12a ends. Anything
 found later, and any pick not done when the rest of the stage is,
@@ -241,7 +251,8 @@ src/model/frozen/context_mix.hpp mix9.hpp moved; class body unchanged
 src/model/mix9.hpp               removed
 src/codecs.cpp                   codec 9 on Words5Model; the renamed define
 tests/words5_model_test.cpp      new; from mix9_test.cpp
-bench/                           the disassembly comparison
+bench/                           the disassembly comparison; the
+                                 benchmark's source (ltcb_source.sh)
 docs/write-up.md                 "How words5 works"
 .github/workflows/ci.yml         the benchmark's build
 ```
@@ -250,9 +261,11 @@ docs/write-up.md                 "How words5 works"
 
 - [x] 12a: baseline recorded; audit findings listed here, the owner's
       picks marked: F2, F3 and F4 (6 December).
-- [ ] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
-      archive unchanged; the same speed shown for every text codec.
-- [ ] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
+- [x] 12b: codec 9 on `Words5Model`; the old model frozen as code; every
+      archive unchanged; the same speed shown for every text codec, but
+      one: `words3` under GCC, 2.0% / 1.2% slower in the fastest of
+      five, its decode code unchanged. The owner accepted it (#51).
+- [x] 12c: the benchmark's build holds codec 9 only, built in CI; its zip
       no larger than 88,865 bytes, size recorded; `enwik9` restored
       exactly from a GCC build of it.
 - [ ] 12d: the picked findings done, or moved to issues.

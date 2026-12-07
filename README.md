@@ -156,10 +156,11 @@ build-fuzz/cpress-fuzz corpus seeds -max_len=4096
 An input it reports reproduces with any compiler:
 `cpress-fuzz-replay <file>`.
 
-Defining `CPRESS_TEXT_ONLY` leaves out the codecs text never uses
-(`order0`, `mix6` and `itch`) and their sources. It is how the
-decompressor is built for the Large Text Compression Benchmark, which
-counts its zipped source.
+Defining `CPRESS_LTCB_BUILD` builds codecs 0 and 9 only: the decompressor
+for the Large Text Compression Benchmark, which counts its zipped source.
+`bench/ltcb_source.sh <version> <dir>` gathers the files that build
+reads, with a `BUILD.txt` of one line per compiler; CI builds them by
+that line.
 
 ## Use
 
