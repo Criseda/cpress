@@ -86,7 +86,7 @@ struct alignas(kCacheLineBytes) DecayingRow {
 
 // A mixer's learning rate: the base rate always, or one per weight set
 // that starts at kRateInitial and decays to the base (codec 7 on).
-enum class Rate { Fixed, Decaying };
+enum class Rate : std::uint8_t { Fixed, Decaying };
 
 template <std::size_t Inputs, Rate LearningRate = Rate::Fixed>
 class Mixer {
