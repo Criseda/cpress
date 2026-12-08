@@ -1028,8 +1028,8 @@ slots only when it branches. A run predicts exactly what its slots
 would have, and on `enwik8`, at equal memory, runs were worth about a
 doubling of the tables. The final mixer also chooses its weights by
 which order's run the byte is still on. `words5` makes `enwik9`
-**143,931,048 bytes, 1.151 bits a byte**, at 685 ns a byte compressing
-and 754 decompressing (813 and 867 at `v1.5`, the same archive), and
+**143,931,048 bytes, 1.151 bits a byte**, at 650 ns a byte compressing
+and 728 decompressing (813 and 867 at `v1.5`, the same archive), and
 peaks at 1,460 MiB (1,531 MB)
 decompressing it. With its decompressor's source zipped, for text only,
 the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
@@ -2155,6 +2155,42 @@ What is lost below 1 MB is a few kilobytes at most, against megabytes
 gained on large files, so the default is one codec and not a rule by
 size. An archive names its codec, so every archive made before decodes
 as it did.
+
+### Stage 12: readability, the same archives
+
+Stage 12 gave codec 9 a model of its own (section 7) and froze the old
+one as code. Every archive is as it was: `ctest`, and every codec's
+archive of real data against `docs/checksums.md`. Every codec was timed
+at the stage's end against its start, `6cf50f7`, with `cpress-bench
+--cpu 2` on the 30 MB slice (`itch`: 100,000 messages), interleaved,
+the fastest of three, or of five (5) where three was more than 1%
+slower; ns a byte, compressing / decompressing:
+
+| Codec | MSVC 19.51, before | after | GCC 13.3, before | after |
+|---|---|---|---|---|
+| `order0` | 31.4 / 42.6 | 31.5 / 42.4 | 26.5 / 30.7 | 25.3 / 31.4 (5) |
+| `mix6` | 310.4 / 332.5 | 303.1 / 328.8 | 352.9 / 353.3 | 353.3 / 353.9 |
+| `mix9` | 397.4 / 494.1 | 400.1 / 498.4 (5) | 397.1 / 517.0 | 397.4 / 513.4 (5) |
+| `itch` | 120.2 / 139.8 | 119.1 / 137.4 | 115.3 / 129.8 | 122.4 / 133.5 (5) |
+| `words` | 345.8 / 421.2 | 337.5 / 418.4 | 362.1 / 454.1 | 361.6 / 450.2 |
+| `words2` | 316.2 / 395.9 | 318.8 / 398.8 | 339.3 / 442.9 | 343.0 / 448.0 (5) |
+| `words3` | 344.3 / 418.0 | 341.9 / 419.3 | 381.8 / 498.0 | 385.5 / 491.2 |
+| `words4` | 565.0 / 665.0 | 559.3 / 654.0 | 614.7 / 778.7 | 632.8 / 788.7 (5) |
+| `words5` | 809.4 / 881.9 | 809.5 / 873.6 | 747.0 / 808.2 | 732.0 / 813.4 |
+
+`words5` is within 1% under both compilers, and no frozen codec is more
+than 1% slower under MSVC. Under GCC, `itch` compresses 6.1% slower: its
+helpers, in a file of their own now, are inlined at every call where
+they were inlined at some before, when the text models had used up
+GCC's growth limit for the file they shared. `words4` is 3.0% slower
+compressing, `order0` 2.3% decompressing, `words2` 1.1 to 1.2% both
+ways. The frozen codecs' limit is 3% under MSVC, whose numbers are the
+ones published (`docs/style.md`).
+
+`enwik9` with `words5`, MSVC, the same archive: 650.2 ns a byte
+compressing and 728.2 decompressing. The decompressor for the
+benchmark now holds codec 9 only: its source zips to 88,813 bytes, so
+the total is 144,019,861.
 
 ## References
 

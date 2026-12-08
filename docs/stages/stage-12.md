@@ -303,6 +303,42 @@ fastest of three, on a machine that was not quiet; 831.1 / 895.7 to
 823.0 / 900.8 (-1.0% / +0.6%) in the fastest of five. Same bytes:
 `enwik8` `d733b096`. The zip is 88,819 bytes.
 
+**Closing, 8 December.** clang-tidy found two things, both stage 12's:
+`Rate` is now `std::uint8_t`, and `word_hash.hpp` opens one namespace,
+not two. Then the closing timing on a quiet machine, every codec, the
+stage's end (`stage-12-close`) against `6cf50f7`, `e30` (`itch`: the
+100,000-message slice), ns/B compress / decompress, fastest of three,
+or of five (5) where three was over 1%:
+
+| Codec | MSVC: `6cf50f7` | stage 12 | | GCC: `6cf50f7` | stage 12 | |
+|---|---|---|---|---|---|---|
+| `order0` | 31.4 / 42.6 | 31.5 / 42.4 | +0.5% / -0.5% | 26.5 / 30.7 | 25.3 / 31.4 | -4.3% / +2.3% (5) |
+| `mix6` | 310.4 / 332.5 | 303.1 / 328.8 | -2.3% / -1.1% | 352.9 / 353.3 | 353.3 / 353.9 | +0.1% / +0.2% |
+| `mix9` | 397.4 / 494.1 | 400.1 / 498.4 | +0.7% / +0.9% (5) | 397.1 / 517.0 | 397.4 / 513.4 | +0.1% / -0.7% (5) |
+| `itch` | 120.2 / 139.8 | 119.1 / 137.4 | -0.8% / -1.7% | 115.3 / 129.8 | 122.4 / 133.5 | **+6.1%** / +2.9% (5) |
+| `words` | 345.8 / 421.2 | 337.5 / 418.4 | -2.4% / -0.7% | 362.1 / 454.1 | 361.6 / 450.2 | -0.1% / -0.9% |
+| `words2` | 316.2 / 395.9 | 318.8 / 398.8 | +0.8% / +0.7% | 339.3 / 442.9 | 343.0 / 448.0 | +1.1% / +1.2% (5) |
+| `words3` | 344.3 / 418.0 | 341.9 / 419.3 | -0.7% / +0.3% | 381.8 / 498.0 | 385.5 / 491.2 | +1.0% / -1.4% |
+| `words4` | 565.0 / 665.0 | 559.3 / 654.0 | -1.0% / -1.6% | 614.7 / 778.7 | 632.8 / 788.7 | +3.0% / +1.3% (5) |
+| `words5` | 809.4 / 881.9 | 809.5 / 873.6 | +0.0% / -0.9% | 747.0 / 808.2 | 732.0 / 813.4 | -2.0% / +0.6% |
+
+Codec 9 is within 1% under both compilers, and no frozen codec is more
+than 1% slower under MSVC: the stage meets Same speed. Recorded, not
+blocking, under GCC: `itch` +6.1% compressing, F2's, with its cause
+(12d), and +2.9% decompressing, which was -0.1% at F2 and has no
+measured cause; `order0` +2.3% decompressing; `words2` +1.1% / +1.2%;
+`words4` +3.0% / +1.3%. Every archive was the same both sides.
+
+The rest of the close:
+- Checksums: `enwik8` with every text codec and `itch-30m` with `itch`,
+  from the MSVC build, all as `docs/checksums.md`.
+- `enwik9` with `words5`, MSVC: 143,931,048 bytes, `53196dfa`, 650.2 ns
+  a byte compressing and 728.2 decompressing, 1,460.2 MiB at peak (685
+  and 754 before, at `cdbed13`; the README's).
+- The benchmark's zip: 88,813 bytes, 52 under 88,865; with `enwik9`,
+  144,019,861. A GCC build of the unzipped source restored `enwik9`
+  exactly from the MSVC build's archive.
+
 Out of scope:
 
 - Any change to any archive, and any new codec.
@@ -344,6 +380,9 @@ src/model/words5_model.hpp       new; codec 9's model
 src/model/frozen/context_mix.hpp mix9.hpp moved; class body unchanged
 src/model/mix9.hpp               removed
 src/codecs.cpp                   codec 9 on Words5Model; the renamed define
+src/codec/levelled.hpp           new (F2): level-byte and word-stream framing
+src/itch/itch_codec.{hpp,cpp}    new (F2): ITCH's framing and counter
+src/model/frozen/order0.hpp      moved (F3); mix6.hpp likewise
 tests/words5_model_test.cpp      new; from mix9_test.cpp
 bench/                           the disassembly comparison; the
                                  benchmark's source (ltcb_source.sh)
@@ -373,9 +412,10 @@ docs/write-up.md                 "How words5 works"
       anything wrong against "How `words5` works". The owner reads the
       file too.
       Run 7 December: passed (after 12e); the owner's reading is open.
-- [ ] A quiet-machine timing of every text codec against `6cf50f7`,
+- [x] A quiet-machine timing of every text codec against `6cf50f7`,
       MSVC and GCC, each way, within Same speed's limits (codec 9 1%
       under both; frozen codecs 3% under MSVC, GCC recorded; placement
       recorded). Never skipped, whatever the disassembly showed.
-- [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated; tag
-      `v1.6`.
+      Done 8 December (Closing, above).
+- [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated (done);
+      tag `v1.6`.
