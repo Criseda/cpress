@@ -10,9 +10,7 @@
 
 #include <cstdint>
 
-namespace cpress::model {
-
-namespace words {
+namespace cpress::model::words {
 
 inline constexpr std::uint64_t kWordMultiplier = 0x100000001B3;  // the 64-bit FNV prime
 inline constexpr std::uint64_t kWordKey1 = 0x2545F4914F6CDD1D;   // the word table's key
@@ -59,6 +57,4 @@ struct Words {
     return words;
 }
 
-}  // namespace words
-
-}  // namespace cpress::model
+}  // namespace cpress::model::words

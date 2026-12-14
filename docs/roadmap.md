@@ -297,7 +297,7 @@ it peaks at 5,840 MB, and drt|lpaq9m, 0.60% larger, at 1,542.
   Done in #34.
 - Tag `v1.5`. Done; codec 9 is frozen there.
 
-## Stage 12: readability (brief written)
+## Stage 12: readability (done)
 
 Codec 9 in a model of its own, readable without codecs 3 to 8; their
 model frozen as code. No archive changes and nothing slower: the same
@@ -306,9 +306,14 @@ codec 9 only, so its zip shrinks. Brief:
 [docs/stages/stage-12.md](stages/stage-12.md).
 
 - A reader follows codec 9 from top to bottom without knowing codecs 3
-  to 8 exist.
+  to 8 exist. Done: `words5_model.hpp`, and "How `words5` works" in the
+  write-up; a new session given only that file and its headers
+  explained it without naming another codec.
 - Every archive unchanged; every codec as fast each way, MSVC and GCC.
-- The benchmark's zip no larger than 88,865 bytes.
+  Done, by Same speed's two tiers, which the stage brought in: codec 9
+  within 1% under both; GCC's frozen-codec results recorded, the
+  largest `itch` +6.1% compressing.
+- The benchmark's zip no larger than 88,865 bytes. Done: 88,813.
 - Tag `v1.6`.
 
 ## After 1.0

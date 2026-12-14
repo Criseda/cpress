@@ -22,8 +22,9 @@ the current stage before implementing anything. Both are binding.
 
 ## Where things stand
 
-Stages 0 to 11 are done, and 1 to 11 are tagged (`v0.1` to `v0.5`, then
-`v1.0` to `v1.5`); codecs 1 to 9 are frozen.
+Stages 0 to 12 are done, and 1 to 12 are tagged (`v0.1` to `v0.5`, then
+`v1.0` to `v1.6`); codecs 1 to 9 are frozen. Codec 9's model is
+`src/model/words5_model.hpp`; the older ones are in `src/model/frozen/`.
 Update this line, the README roadmap and the version in `CMakeLists.txt`
 when a stage is tagged.
 Stage targets are sizes on `corpus/enwik8` (100 MB), stage 5's on an ITCH
