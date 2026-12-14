@@ -214,7 +214,12 @@ framing share one header, `codec/levelled.hpp`, not two. The word
 codecs' framing needs the level byte's, so both are in the benchmark's
 zip, and a second file cost it 718 bytes: 89,293, over the 88,865 limit.
 In one header the zip is 88,827 bytes. ITCH's framing and counter are
-`itch/itch_codec.cpp`, built only in the full build. F2 changes code:
+`itch/itch_codec.cpp`, built only in the full build. The row's one
+conditional is three, found in review after 12e: the full build's
+includes, its codecs' names and the registry's entries. The names are
+template arguments (`const std::string_view&`), so they are constants
+declared before the registry's array, which cannot hold a declaration.
+F2 changes code:
 under MSVC codecs 2 and 4's coding loops, which share an object file
 with less in it now; under GCC every codec's, inlined differently, as in
 12b.
@@ -272,6 +277,32 @@ section, and its paragraph on lookahead shrank to the heading "Ahead of
 time: hints", which says it at length; the benchmark's zip is 88,822
 bytes.
 
+**After 12e: the fresh-reader test and a review.** The test ran on 7
+December: a new session given `words5_model.hpp` and its 17 headers. Its
+answer named no other codec and got nothing wrong against "How `words5`
+works". Two of its doubts were the header's: the second mixer's weights
+are chosen by a hash of the last two bytes, not the bytes; and the first
+layer skips a bit by the final mix's error, not its own. A review then
+found:
+- `table_slot_bits()` said the order 2 cap changes no prediction
+  (`context_mix_test.cpp`). The test checks the frozen model's table
+  without runs; codec 9's cap at 2^19 costs 29 bytes on `enwik8`
+  against 2^22 (stage 11). The comment now says so, here and in the
+  frozen model.
+- The second APM's context was computed in `predict()` and again in
+  `next_previous_byte_context()`; one helper,
+  `previous_byte_context()`, now gives both.
+- F2's one conditional is three; see 12d.
+- Same speed could block codec 9 on placement alone, with nothing to
+  rework. It now has a placement clause (`docs/style.md`).
+
+The helper leaves MSVC's codec code identical; under GCC the hint in
+`update()` lays out its two branches the other way. `words5` under GCC
+on `e30` against `ac9aa5c`: 813.3 / 896.8 to 835.9 / 912.0 ns/B in the
+fastest of three, on a machine that was not quiet; 831.1 / 895.7 to
+823.0 / 900.8 (-1.0% / +0.6%) in the fastest of five. Same bytes:
+`enwik8` `d733b096`. The zip is 88,819 bytes.
+
 Out of scope:
 
 - Any change to any archive, and any new codec.
@@ -298,7 +329,9 @@ Every pull request of the stage, before review:
 
 The stage closes with a quiet-machine timing of every text codec against
 `6cf50f7`, even if every pull request showed identical code: identical
-code can still sit at a different alignment. It also gives the README its
+code can still sit at a different alignment. A codec whose code is
+identical and slower is slower by placement, recorded, not blocking
+(Same speed). It also gives the README its
 `enwik9` speeds and the benchmark email its times.
 
 ## Files
@@ -339,9 +372,10 @@ docs/write-up.md                 "How words5 works"
       The stage is not done if its answer names another codec or gets
       anything wrong against "How `words5` works". The owner reads the
       file too.
+      Run 7 December: passed (after 12e); the owner's reading is open.
 - [ ] A quiet-machine timing of every text codec against `6cf50f7`,
       MSVC and GCC, each way, within Same speed's limits (codec 9 1%
-      under both; frozen codecs 3% under MSVC, GCC recorded). Never
-      skipped, whatever the disassembly showed.
+      under both; frozen codecs 3% under MSVC, GCC recorded; placement
+      recorded). Never skipped, whatever the disassembly showed.
 - [ ] README, roadmap, CLAUDE.md and `CMakeLists.txt` updated; tag
       `v1.6`.

@@ -11,9 +11,9 @@
 //   bias            a constant input
 //
 //   mixers   three mix those 13 inputs, their weights chosen by the byte
-//            classes and match, by the last two bytes, and by the word; a
-//            final mixer mixes the three, its weights chosen by which
-//            orders' runs the byte is still on
+//            classes and match, by a hash of the last two bytes, and by the
+//            word; a final mixer mixes the three, its weights chosen by
+//            which orders' runs the byte is still on
 //   APMs     three refine the final mix, by the partial byte with the
 //            classes, with the previous byte, and with a hash of the last
 //            three bytes
@@ -21,7 +21,7 @@
 //            "the byte is the match's guess" (FlagModel)
 //
 // After each bit every part learns it, except that the first layer's
-// mixers skip a bit they predicted well, and the APMs one the mixers were
+// mixers skip a bit the final mix predicted well, and the APMs one it was
 // sure of.
 //
 // Each part, in the order the code runs, and what it is worth: "How
@@ -112,7 +112,7 @@ public:
         const std::uint32_t previous_byte = static_cast<std::uint32_t>(context_.history) & 0xFF;
         const std::uint32_t refined = by_partial_byte_.refine(mixed_st, partial_byte_context());
         const std::uint32_t refined_by_previous =
-            by_previous_byte_.refine(mixed_st, partial_ + (kByteDone * previous_byte));
+            by_previous_byte_.refine(mixed_st, previous_byte_context(partial_, previous_byte));
         const std::uint32_t refined_by_order3 =
             layer_.by_order3.refine(mixed_st, (order3_hash_ * kByteDone) + partial_);
         return (mixed + refined + refined_by_previous + refined_by_order3) / 4;
@@ -374,15 +374,14 @@ public:
 
     // log2 of the slots of order 1 or 2's table at `level`: the level,
     // capped for orders with too few contexts to fill it, and order 2 at
-    // kRunOrder2SlotBits. The order 2 cap changes no prediction: every
-    // order 2 key keeps a slot of its own (context_mix_test.cpp).
+    // kRunOrder2SlotBits.
     [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
         if (table >= kOrderTables) return level;
         if (kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
         return std::min(level, usable_slot_bits(kOrderOf[table]));
     }
 
-    // Order 2 has at most 2^19 slots; more gains almost nothing.
+    // Order 2 has at most 2^19 slots: 29 bytes more on enwik8 than 2^22.
     static constexpr int kRunOrder2SlotBits = 19;
 
     // Each sized table's MiB at kMaxLevel (orders 3-7, word, bigram, long
@@ -575,6 +574,12 @@ private:
         return partial_ + (std::size_t{kByteDone} * classes::last_two(context_.classes));
     }
 
+    // The second APM's context: the partial byte and the byte before it.
+    [[nodiscard]] static std::size_t previous_byte_context(std::uint32_t partial,
+                                                           std::uint32_t previous_byte) noexcept {
+        return partial + (kByteDone * previous_byte);
+    }
+
     // A hint: fetches the weight sets and third APM curve the next bit
     // selects, if it is in this byte.
     void prefetch_next_weight_set(int bit) const noexcept {
@@ -598,13 +603,13 @@ private:
         return layer_.final_mixer.mix({stretch(first), stretch(by_order2), stretch(by_word)});
     }
 
-    // The second APM's context for the bit after `bit`, as predict() will
-    // compute it.
+    // The second APM's context for the bit after `bit`.
     [[nodiscard]] std::size_t next_previous_byte_context(int bit) const noexcept {
         const std::uint32_t partial = (partial_ * 2) + static_cast<std::uint32_t>(bit);
-        if (partial >= kByteDone) return 1 + (kByteDone * (partial - kByteDone));
+        // At a byte's end, the next byte's first bit follows this byte.
+        if (partial >= kByteDone) return previous_byte_context(1, partial - kByteDone);
         const std::uint32_t previous_byte = static_cast<std::uint32_t>(context_.history) & 0xFF;
-        return partial + (kByteDone * previous_byte);
+        return previous_byte_context(partial, previous_byte);
     }
 
     // The mixers and the APMs learn the bit, from what predict() left. The

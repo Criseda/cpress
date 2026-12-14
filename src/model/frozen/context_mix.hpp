@@ -155,15 +155,17 @@ public:
     }
 
     // log2 of the slots in table `table` at `level`: the level, capped for
-    // orders with too few contexts to fill it. The order 2 cap changes no
-    // prediction: every order 2 key keeps a slot of its own (context_mix_test.cpp).
+    // orders with too few contexts to fill it. Without runs, order 2's cap
+    // changes no prediction: every order 2 key keeps a slot of its own
+    // (context_mix_test.cpp).
     [[nodiscard]] static constexpr int table_slot_bits(std::size_t table, int level) noexcept {
         if (table >= kOrderTables) return level;
         if (kRuns && kOrderOf[table] == 2) return std::min(level, kRunOrder2SlotBits);
         return std::min(level, usable_slot_bits(kOrderOf[table]));
     }
 
-    // With runs, order 2 has at most 2^19 slots; more gains almost nothing.
+    // With runs, order 2 has at most 2^19 slots: 29 bytes more on enwik8
+    // than 2^22. This cap does change predictions.
     static constexpr int kRunOrder2SlotBits = 19;
 
     // With runs: each sized table's MiB at kMaxLevel (orders 3-7, word,

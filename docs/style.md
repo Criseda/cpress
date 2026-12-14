@@ -178,6 +178,11 @@ What a slower result costs depends on the codec:
   and the change is reworked or dropped. GCC's results are recorded but
   do not block. Every result over 1%, under either compiler, goes in the
   pull request and the stage brief, with its cause where it is known.
+- **Placement**, under either tier: where the masked disassembly shows
+  every hot function of the codec identical under a compiler, a slower
+  timing under it is where the code sits, not what it does. It is
+  recorded with that cause and does not block: there is nothing to
+  rework, and code changed only to move a loop is tuned to one build.
 
 Why two tiers. A frozen codec is kept so that old archives decode, and
 its speed was measured and published when it shipped; nobody tunes it
