@@ -405,13 +405,14 @@ docs/write-up.md                 "How words5 works"
       over 1% recorded under the two-tier Same speed, which 12d brought
       in (GCC `itch` +6.1% compress, with its cause).
 - [x] 12e: "How `words5` works" in the write-up, linked from the code.
-- [ ] The exit sentence, by the fresh-reader test: a new session is
+- [x] The exit sentence, by the fresh-reader test: a new session is
       given `words5_model.hpp` and the headers it includes, nothing
       else, and asked how codec 9 predicts a bit and learns from it.
       The stage is not done if its answer names another codec or gets
       anything wrong against "How `words5` works". The owner reads the
       file too.
-      Run 7 December: passed (after 12e); the owner's reading is open.
+      Run 7 December: passed (after 12e). The owner read the file on
+      18 December.
 - [x] A quiet-machine timing of every text codec against `6cf50f7`,
       MSVC and GCC, each way, within Same speed's limits (codec 9 1%
       under both; frozen codecs 3% under MSVC, GCC recorded; placement
