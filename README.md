@@ -173,16 +173,18 @@ cpress codecs
 cpress c --codec itch 12302019.NASDAQ_ITCH50
 ```
 
-- **Files are safe.** `cpress` never replaces an existing file unless you
-  pass `-f`. The output is written under a temporary name and renamed into
-  place once it is complete, so a failed run leaves no partial file and
-  any old one as it was. `-f` replaces the file rather than writing into
-  it: a symbolic link at the output's name becomes a regular file, and the
-  new file has default permissions.
-- **Memory.** `mix9` sizes its model to the input: about 4.3 MiB for a
-  file of a kilobyte, 980 MiB for anything over 4 MiB. (`mix6` needs
-  190 KiB to 640 MiB.) Decompression needs the same memory as compression
-  did.
+- **Files are safe.** `cpress` does not start if the output exists, unless
+  you pass `-f`. It checks once, so a file that appears at that name while
+  it runs is replaced (issue #59). The output is written under a temporary
+  name and renamed into place once it is complete, so a failed run leaves
+  no partial file and any old one as it was; a run that is killed leaves
+  its `.cpress-tmp` directory behind (issue #60). `-f` replaces the file
+  rather than writing into it: a symbolic link at the output's name becomes
+  a regular file, and the new file has default permissions.
+- **Memory.** Every model is sized to its input, and decompression needs
+  the same model as compression did. The default, `words5`, takes 161 MiB
+  for a small file and 1,426 MiB at its largest; `mix9` 4.3 to 980 MiB,
+  `mix6` 190 KiB to 640 MiB.
 - **`itch`** reads and writes a block at a time, so the file can be larger
   than memory, and decompression reads the archive a block at a time too:
   its model, 12.3 MiB to 364 MiB, is nearly all the memory it needs. Any
@@ -192,10 +194,11 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
 - **The word codecs** (`words` to `words5`) also read and write a block at
   a time, reading the input three times: to choose the dictionary, to
   measure the word stream, and to code it. They hold neither the input,
-  the stream, the output nor the archive, so their model is nearly all
-  the memory they need: 4,228 MiB (`words`) to 5,417 MiB (`words4`) at
-  its largest. `words4` peaks at 5,429 MiB decompressing `enwik9`;
-  `words5`, at most 1,426 MiB, peaks at 1,460 MiB.
+  the stream, the output nor the archive, so on text their model is
+  nearly all the memory they need: 4,228 MiB (`words`) to 5,417 MiB
+  (`words4`) at its largest. `words4` peaks at 5,429 MiB decompressing
+  `enwik9`, `words5` at 1,460 MiB. Compressing also counts every distinct
+  word, with no limit: 108 MB of random words took 1,020 MiB (issue #58).
 
 ## Benchmark
 
@@ -349,6 +352,10 @@ The full conventions are in [docs/style.md](docs/style.md).
   <img alt="enwik8 after each stage: 100 MB as it is; order0 61.3 MB; mix6 22.5 MB; mix9 19.7 MB." src="docs/figures/stages-light.svg">
 </picture>
 
+*The first three stages. Since then, `words4` makes it 17.9 MB, and
+`words5`, the default, 18.2 MB in a quarter of the memory `words4` can
+take.*
+
 | Stage | Goal | Target on enwik8 (100 MB) |
 |---|---|---|
 | 0 | Harness: container, CLI, tests, benchmark | done |
@@ -374,7 +381,7 @@ The full conventions are in [docs/style.md](docs/style.md).
 | `src/coder/` | Binary arithmetic coder |
 | `src/model/` | The `Predictor` concept, the models and the parts they are built from |
 | `src/itch/` | The ITCH 5.0 schema, the order table and market state, and the message model |
-| `src/text/` | The word transform of codecs 5 and 6 |
+| `src/text/` | The word transform of codecs 5 to 9 |
 | `src/codec/` | The drivers that run a model over an input: bit by bit, and message by message |
 | `src/cli/` | The `cpress` tool |
 | `tests/` | Component, golden-archive, round-trip, corruption and mutation tests |
@@ -390,7 +397,7 @@ The full conventions are in [docs/style.md](docs/style.md).
 | [docs/write-up.md](docs/write-up.md) | How cpress works, what each part is worth, and every measurement |
 | [docs/idea.md](docs/idea.md) | Why the project exists, how context mixing works, goals and non-goals |
 | [docs/roadmap.md](docs/roadmap.md) | Every stage in detail, with exit criteria |
-| `docs/stages/stage-N.md`: [1](docs/stages/stage-1.md), [2](docs/stages/stage-2.md), [3](docs/stages/stage-3.md), [4](docs/stages/stage-4.md), [5](docs/stages/stage-5.md), [6](docs/stages/stage-6.md), [7](docs/stages/stage-7.md), [8](docs/stages/stage-8.md) | The design record, a brief for each stage: the plan, the alternatives measured and the one chosen, the exit criteria, and every departure from the plan with its reason. Stage 3's sets out the bit-history states and stage 5's the `itch` model, which the code cites |
+| `docs/stages/stage-N.md`: [1](docs/stages/stage-1.md), [2](docs/stages/stage-2.md), [3](docs/stages/stage-3.md), [4](docs/stages/stage-4.md), [5](docs/stages/stage-5.md), [6](docs/stages/stage-6.md), [7](docs/stages/stage-7.md), [8](docs/stages/stage-8.md), [9](docs/stages/stage-9.md), [10](docs/stages/stage-10.md), [11](docs/stages/stage-11.md), [12](docs/stages/stage-12.md) | The design record, a brief for each stage: the plan, the alternatives measured and the one chosen, the exit criteria, and every departure from the plan with its reason. Stage 3's sets out the bit-history states and stage 5's the `itch` model, which the code cites |
 | [docs/style.md](docs/style.md) | Code style and review checklist |
 
 ## Licence

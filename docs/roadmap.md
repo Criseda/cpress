@@ -1,6 +1,7 @@
 # Roadmap
 
-Eight stages. Each ends with something that works and a number to publish.
+Stages 0 to 12, all done. Each ended with something that works and a number
+to publish.
 A stage is finished when its exit criteria are met, not when the ideas run
 out. Time estimates assume part-time work and are guesses.
 
@@ -16,6 +17,11 @@ Sizes are on `corpus/enwik8` (100,000,000 bytes) unless stated.
 | 5 | Market data | 4.00 bytes per message or better; 45% under column-split + zstd (3.88; 52%) | done |
 | 6 | Release | write-up published ([write-up.md](write-up.md)) | done |
 | 7 | Text, toward the frontier | `enwik9` under 160,364,392 bytes in all, compressing under 394 ns a byte (152,011,608; 365 ns) | done |
+| 8 | Shortcuts | smaller than `words` and faster both ways (`enwik9` 151,610,174 in all; 18%, 14%) | done |
+| 9 | Past mcm 0.83 | `enwik9` under 144,934,149 bytes in all (144,734,323) | done |
+| 10 | Up the frontier | `enwik9` under 144,054,338 bytes in all (143,193,451) | done |
+| 11 | Onto the memory frontier | the same total, peaking under 1,542 MB (144,032,220; 1,531 MB) | done |
+| 12 | Readability | no archive changed, nothing slower, a zip of at most 88,865 bytes (88,813) | done |
 
 ## How stages run
 

@@ -31,12 +31,13 @@ The project has two results, and the second is the sentence above.
   costs 1.430 bits of archive on average, where it took 8. On `enwik9`,
   the first gigabyte, it makes 143,070,644, which with its decompressor
   zipped would place 38th of the 238 programs in the Large Text
-  Compression Benchmark, faster both ways than the program above it.
-  `words5` makes it 143,931,048 in a quarter of the memory: 38th as
-  well, smaller than the program below it in less memory than it, and
-  on all three of the benchmark's frontiers. Its first design at that
-  level, `mix9`, made `enwik8` 19,687,838 bytes, 0.3% smaller than lpaq1,
-  the well-known program of the same kind it follows
+  Compression Benchmark's table of 17 November 2026, faster both ways than
+  the program above it. `words5` makes it 143,931,048 in a quarter of the
+  memory: 38th as well, smaller than the program below it in less memory
+  than it, and on all three of that table's frontiers; a newer entry has
+  since taken the two for time ([section 8](#8-where-cpress-sits)). Its
+  first design at that level, `mix9`, made `enwik8` 19,687,838 bytes, 0.3%
+  smaller than lpaq1, the well-known program of the same kind it follows
   [[2]](#references).
 - **Market data.** A whole day of NASDAQ's TotalView-ITCH feed, the
   record of every order placed, changed and taken off one exchange, is
@@ -105,7 +106,8 @@ round the same loop:
    probability that the next bit is a 1.
 3. **One guess.** A mixer combines them into one probability, trusting
    most the models that have lately been right in this kind of place.
-   Two small maps then correct it where it is known to be off.
+   Small maps then correct it where it is known to be off: two in
+   `mix9`, three in the default codec.
 4. **Paying.** The coder writes the bit using about −log₂ *p* bits, where
    *p* is the probability the guess gave the bit that came: almost
    nothing when the guess was confident and right, a lot when it was
@@ -1034,7 +1036,20 @@ peaks at 1,460 MiB (1,531 MB)
 decompressing it. With its decompressor's source zipped, for text only,
 the total is **144,032,220**, 22,118 bytes under drt|lpaq9m's: by the
 table's rules, the time and memory of `words5` would all be underlined
-(appendix, stage 11).
+(appendix, stage 11). At `v1.6`, whose zip is smaller, it is
+**144,019,861**.
+
+**Since then.** The figures above are for the table of 17 November 2026.
+On 29 November it gained `enwik9-mcm-reading-order` 0.1.0, which predicts
+revision fields, repeated titles and link labels of `enwik9` before running
+mcm 0.83: 143,624,805 bytes in all, at 630 and 628 ns a byte on its
+authors' Xeon Gold 6548N. In the table of 18 December it is smaller than
+`words5` and faster both ways, so `words5` keeps only the memory underline
+(the new entry lists no memory). `words4` is still smaller, by 431,354
+bytes, and no smaller program lists a faster time. The times are from
+different machines: mcm 0.83 alone takes 334 and 347 ns a byte on the one
+used here, so there the new entry may well be faster than `words4`; it has
+not been run here.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/size-memory-dark.svg">
@@ -1118,11 +1133,9 @@ be ruled out is tested.
 
 The classical design is finished. What the stages measured and left:
 
-- **For text,** the 4.4% between `words2` and mcm 0.83 on `enwik9`, a
-  program of the same class at about the same speed. A second mixer and a
-  third APM were measured on codec 5 and were not worth their time
-  (−0.43% for 17% more). Issue #4 lists what else mcm does differently;
-  stage 8 took the shortcuts. Stage 9 took mcm's byte classes and
+- **For text,** stage 8 left `words2` 4.4% behind mcm 0.83 on `enwik9`, a
+  program of the same class at about the same speed, and the stages since
+  closed that gap. Stage 9 took mcm's byte classes and
   per-bit mixer weights: codec 7, `words3`, makes `enwik9` in 144,613,104
   bytes, 144,734,323 with its source zipped, under mcm's 144,934,149, and
   decodes 12% more slowly than `words2` (appendix, stage 9). Stage 10
@@ -1130,10 +1143,13 @@ The classical design is finished. What the stages measured and left:
   makes it in 143,070,644, 143,193,451 with its source, under drt|lpaq9m's
   144,054,338, at 545 and 621 ns a byte (appendix, stage 10). Stage 11
   put that model in a quarter of the memory with runs: codec 9,
-  `words5`, makes it in 143,931,048 in 1,460 MiB, 144,032,220 with its
-  source (appendix, stage 11). Closing the gap to the top of the benchmark
-  takes what cmix does: neural networks over hundreds of models, at
-  several hundred times the running time [[7]](#references).
+  `words5`, makes it in 143,931,048 in 1,460 MiB, 144,019,861 with its
+  source at `v1.6` (appendix, stages 11 and 12). No codec gives the
+  mixers a second input for each context; a prototype that did made
+  `enwik8` 0.28% smaller for about a fifth more time (#61). Closing the
+  gap to the top of the benchmark takes what cmix does: neural networks
+  over hundreds of models, at several hundred times the running time
+  [[7]](#references).
 - **For market data,** a new order's price against the best price levels
   of its stock (−0.5%), and executions named by their place in a queue at
   each price (at most about half a percent). The timestamps, half the
