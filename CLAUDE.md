@@ -8,8 +8,9 @@ clear, fast. A C++20 senior engineer should enjoy reading it: small
 functions, honest names, invariants stated and checked, nothing clever
 without a reason. Code that works but is hard to follow is not done.
 
-Read `docs/style.md` before writing or reviewing any code, and the brief for
-the current stage before implementing anything. Both are binding.
+Read `docs/style.md` before writing or reviewing any code, and, while a
+stage is open, its brief before implementing anything. Both are binding.
+No stage is open now.
 
 | Document | Contents |
 |---|---|
@@ -25,8 +26,8 @@ the current stage before implementing anything. Both are binding.
 Stages 0 to 12 are done, and 1 to 12 are tagged (`v0.1` to `v0.5`, then
 `v1.0` to `v1.6`); codecs 1 to 9 are frozen. Codec 9's model is
 `src/model/words5_model.hpp`; the older ones are in `src/model/frozen/`.
-Update this line, the README roadmap and the version in `CMakeLists.txt`
-when a stage is tagged.
+Update this line, the README roadmap, `docs/roadmap.md` and the version in
+`CMakeLists.txt` when a stage is tagged.
 Stage targets are sizes on `corpus/enwik8` (100 MB), stage 5's on an ITCH
 day file (8.25 GB) and stages 7 to 11's on `enwik9` (1 GB); see
 `corpus/README.md`.

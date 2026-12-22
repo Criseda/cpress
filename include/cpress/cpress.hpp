@@ -27,19 +27,19 @@
 //               without length prefix, or stray bytes
 //               (docs/stages/stage-5.md); 12.3-364 MiB
 //   5   words   level 10-25, the word stream's size (8        v1.1
-//               bytes), the stream as coded bits (Mix10).
+//               bytes), the stream as coded bits.
 //               The stream is the input with frequent words
 //               replaced by codes (src/text/word_transform.hpp)
 //               and must expand to the original size;
 //               4.3-4,228.4 MiB
-//   6   words2  as words, Mix10Flag: a byte may be coded as   v1.2
+//   6   words2  as words, but a byte may be coded as          v1.2
 //               one flag, "it is the match's guess";
 //               4.3-4,236.4 MiB
-//   7   words3  as words2, Mix11: byte classes, no order 6;   v1.3
+//   7   words3  as words2, with byte classes, no order 6;     v1.3
 //               24.4-4,768.5 MiB
-//   8   words4  as words3, Mix12: order 6, a second layer;    v1.4
+//   8   words4  as words3, with order 6, a second layer;      v1.4
 //               160.5-5,416.5 MiB
-//   9   words5  as words4, Mix13: run tables, level 10-22;    v1.5
+//   9   words5  as words4, with run tables, level 10-22;      v1.5
 //               161.1-1,426.0 MiB
 #pragma once
 
