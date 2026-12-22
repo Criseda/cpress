@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -246,6 +247,81 @@ void test_taken_temporary_names_are_untouched() {
                                     "input.cpz.cpress-tmp1", "output", "output.cpress-tmp"}));
 }
 
+// Codec 0, but with a stream encoder that calls `Interrupt` once the run is
+// under way: where a test makes something happen during it.
+template <auto Interrupt>
+constexpr cpress::Codec kInterrupted{
+    .id = 0,
+    .name = "interrupted",
+    .summary = "stored, for tests",
+    .encode = nullptr,
+    .decode = nullptr,
+    .encode_stream =
+        [](ByteSource& input, std::uint64_t size, ByteSink& output) {
+            cpress::Bytes data(static_cast<std::size_t>(size));
+            CHECK(codec::read_fully(input, data) == data.size());
+            Interrupt();
+            output.write(data);
+        },
+};
+
+// A file that is at the output's name when the output is complete, though
+// not when the run began, is replaced only if the caller says so.
+void test_replaces_only_if_told() {
+    static const ScratchDirectory scratch;
+    static const fs::path input = scratch.file("input");
+    static const fs::path archive = scratch.file("archive.cpz");
+    static const cpress::Bytes theirs{7, 7, 7};
+    const cpress::Bytes data = sample_text(2'000);
+    cpress::write_file(input, data);
+    constexpr const cpress::Codec& kAppears =
+        kInterrupted<[] { cpress::write_file(archive, theirs); }>;
+
+    CHECK(
+        throws_error([&] { cpress::compress_file(input, archive, kAppears, {.replace = false}); }));
+    CHECK(cpress::read_file(archive) == theirs);
+    cpress::compress_file(input, archive, kAppears, {.replace = true});
+    CHECK(cpress::decompress(cpress::read_file(archive)) == data);
+
+    const fs::path output = scratch.file("output");
+    cpress::decompress_file(archive, output, {.replace = false});
+    CHECK(cpress::read_file(output) == data);
+    CHECK(fs::hard_link_count(output) == 1);  // the temporary name is gone
+    cpress::write_file(output, theirs);
+    CHECK(throws_error([&] { cpress::decompress_file(archive, output, {.replace = false}); }));
+    CHECK(cpress::read_file(output) == theirs);
+    cpress::decompress_file(archive, output, {.replace = true});
+    CHECK(cpress::read_file(output) == data);
+
+    CHECK(scratch.names() == (std::vector<std::string>{"archive.cpz", "input", "output"}));
+}
+
+// A run whose stop flag is set, before it or part way, throws and leaves
+// nothing, whether its codec streams or not.
+void test_stopped_run_leaves_nothing() {
+    static std::atomic<bool> stop{false};
+    const ScratchDirectory scratch;
+    const fs::path input = scratch.file("input");
+    const fs::path archive = scratch.file("archive.cpz");
+    const fs::path output = scratch.file("output");
+    cpress::write_file(input, sample_text(2'000));
+    CHECK(throws_error([&] {
+        cpress::compress_file(input, archive, kInterrupted<[] { stop = true; }>, {.stop = &stop});
+    }));
+    CHECK(scratch.names() == std::vector<std::string>{"input"});
+
+    for (const cpress::Codec& codec : cpress::codecs()) {
+        stop = false;
+        cpress::compress_file(input, archive, codec, {.stop = &stop});
+        stop = true;
+        CHECK(throws_error([&] { cpress::decompress_file(archive, output, {.stop = &stop}); }));
+        CHECK(scratch.names() == (std::vector<std::string>{"archive.cpz", "input"}));
+        fs::remove(archive);
+        CHECK(throws_error([&] { cpress::compress_file(input, archive, codec, {.stop = &stop}); }));
+        CHECK(scratch.names() == std::vector<std::string>{"input"});
+    }
+}
+
 // The checksum of data that arrives in pieces is the checksum of the whole.
 void test_crc32_in_pieces() {
     const cpress::Bytes data = random_bytes(10'000, 0xC2C);
@@ -375,6 +451,8 @@ void run_stream_tests() {
         test_more_than_a_block_through_files();
         test_bad_archive_leaves_nothing();
         test_taken_temporary_names_are_untouched();
+        test_replaces_only_if_told();
+        test_stopped_run_leaves_nothing();
     } catch (const std::exception& e) {
         ++g_failures;
         std::cerr << "stream tests threw: " << e.what() << "\n";

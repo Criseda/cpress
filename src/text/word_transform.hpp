@@ -61,7 +61,9 @@ inline constexpr std::size_t kTwoByteLeads = 40;
 // kMaxWordLetters + 1.
 class Dictionary {
 public:
-    // Reads `input` to its end and chooses from what it held.
+    // Reads `input` to its end and chooses from what it held. Memory grows
+    // with the distinct words in it (text/word_counts.hpp); throws Error if
+    // that runs out.
     explicit Dictionary(ByteSource& input, std::size_t block_bytes = codec::kBlockBytes);
     // Holds its choice through a pointer, so that this header need not show
     // how a choice is kept: the destructor is defined where that is.
@@ -78,6 +80,8 @@ public:
 
 private:
     struct Choice;
+    static std::unique_ptr<const Choice> choose(ByteSource& input, std::size_t block_bytes);
+
     std::unique_ptr<const Choice> choice_;
 };
 

@@ -6,6 +6,7 @@
 
 #include "cpress/cpress.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -50,19 +51,33 @@ public:
     virtual void write(ByteView bytes) = 0;
 };
 
-// Writes the archive of the file `input` to `output`, replacing any file
-// there. On failure throws Error and leaves `output` as it was: the archive
-// is written as a temporary file beside it and renamed when complete. The
-// rename replaces the file: a symbolic link there becomes a regular file,
-// and other hard links keep the old contents.
-void compress_file(const std::filesystem::path& input, const std::filesystem::path& output,
-                   const Codec& codec = default_codec());
+// What compress_file() and decompress_file() may do to a file that is at the
+// output's name already, and a way to stop them.
+struct FileOptions {
+    // False leaves such a file as it was and throws Error. That is decided
+    // when the output is complete, so it holds for a file that appears
+    // during the run; a caller who wants to know sooner looks first.
+    bool replace = true;
+    // Unless null, a flag that another thread or a signal handler may set
+    // to end the run with an Error, as any failure ends it. It is looked at
+    // as each block is read or written, so a codec that cannot stream
+    // finishes coding first.
+    const std::atomic<bool>* stop = nullptr;
+};
 
-// Writes the original data of the file `archive` to `output`, replacing any
-// file there. Throws Error if the archive is malformed or the size or
-// checksum is wrong, leaving no output: the data is renamed into place only
-// once checked.
-void decompress_file(const std::filesystem::path& archive, const std::filesystem::path& output);
+// Writes the archive of the file `input` to `output`. On failure throws
+// Error and leaves `output` as it was: the archive is written as a
+// temporary file beside it, flushed to disk, and given its name when
+// complete. Replacing a file does not write into it: a symbolic link there
+// becomes a regular file, and other hard links keep the old contents.
+void compress_file(const std::filesystem::path& input, const std::filesystem::path& output,
+                   const Codec& codec = default_codec(), const FileOptions& options = {});
+
+// Writes the original data of the file `archive` to `output`, in the same
+// way. Throws Error if the archive is malformed or the size or checksum is
+// wrong, leaving no output: the data gets its name only once checked.
+void decompress_file(const std::filesystem::path& archive, const std::filesystem::path& output,
+                     const FileOptions& options = {});
 
 // Writes the original data of `archive` to `output`. Throws Error as
 // decompress() does, but only at the end, when `output` has taken

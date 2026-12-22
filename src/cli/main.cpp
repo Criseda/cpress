@@ -3,7 +3,9 @@
 #include "cpress/stream.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -41,6 +43,49 @@ void print_usage(std::ostream& os) {
           "  -f, --force      replace the output file if it exists\n"
           "  -h, --help       show this help\n"
           "  --version        show the version\n";
+}
+
+// Set by the first signal that asks the run to end, such as Ctrl-C: the
+// flag the library watches, and which signal it was.
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): a handler takes no arguments
+std::atomic<bool> g_stop{false};
+std::atomic<int> g_stop_signal{0};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+static_assert(std::atomic<bool>::is_always_lock_free && std::atomic<int>::is_always_lock_free,
+              "a signal handler may touch only lock-free atomics");
+
+// Asks the run to end. The same signal again ends the process at once.
+void on_stop_signal(int signal) {
+    g_stop_signal = signal;
+    g_stop = true;
+    std::signal(signal, SIG_DFL);
+}
+
+// From here on, a signal that would kill the process ends the run as a
+// failure does, so that the temporary file is removed. A signal the caller
+// has it ignore, as nohup does, stays ignored.
+void stop_on_signals() {
+    constexpr auto kSignals = std::to_array<int>({
+        SIGINT,
+        SIGTERM,
+#ifdef SIGHUP
+        SIGHUP,
+#endif
+#ifdef SIGBREAK  // Ctrl-Break, on Windows
+        SIGBREAK,
+#endif
+    });
+    for (const int signal : kSignals) {
+        if (std::signal(signal, SIG_IGN) != SIG_IGN) std::signal(signal, &on_stop_signal);
+    }
+}
+
+// If a signal ended the run, dies of it, now that the run has cleaned up:
+// a shell running a loop stops the loop only if it sees that.
+void die_of_stop_signal() {
+    if (g_stop_signal == 0) return;
+    std::signal(g_stop_signal, SIG_DFL);
+    std::raise(g_stop_signal);
 }
 
 struct UsageError : std::runtime_error {
@@ -82,15 +127,21 @@ double percent(std::uint64_t part, std::uint64_t whole) {
     return whole == 0 ? 0.0 : 100.0 * static_cast<double>(part) / static_cast<double>(whole);
 }
 
+// Refuses an output that the run could not or must not write, before the
+// work rather than after it. A symbolic link counts as itself, not as what
+// it points to: it is what would be replaced.
 void check_output(const fs::path& input, const fs::path& output, bool force) {
     std::error_code ec;
-    if (fs::exists(output, ec)) {
-        if (fs::equivalent(input, output, ec)) {
-            throw cpress::Error("input and output are the same file");
-        }
-        if (!force) {
-            throw cpress::Error("'" + output.string() + "' already exists (use -f to replace it)");
-        }
+    const fs::file_status there = fs::symlink_status(output, ec);
+    if (!fs::exists(there)) return;
+    if (fs::equivalent(input, output, ec)) {
+        throw cpress::Error("input and output are the same file");
+    }
+    if (!force) {
+        throw cpress::Error("'" + output.string() + "' already exists (use -f to replace it)");
+    }
+    if (!fs::is_regular_file(there) && !fs::is_symlink(there)) {
+        throw cpress::Error("cannot replace '" + output.string() + "': not a regular file");
     }
 }
 
@@ -133,8 +184,9 @@ int run_compress(const Options& options) {
 
     // File to file: a codec that can stream never holds the input. The time
     // includes reading and writing the files.
+    stop_on_signals();
     const auto start = Clock::now();
-    cpress::compress_file(input, output, *codec);
+    cpress::compress_file(input, output, *codec, {.replace = options.force, .stop = &g_stop});
     const double seconds = seconds_since(start);
 
     report(input, output, fs::file_size(input), fs::file_size(output), seconds, codec->name);
@@ -159,8 +211,9 @@ int run_decompress(const Options& options) {
     }
     check_output(input, output, options.force);
 
+    stop_on_signals();
     const auto start = Clock::now();
-    cpress::decompress_file(input, output);
+    cpress::decompress_file(input, output, {.replace = options.force, .stop = &g_stop});
     const double seconds = seconds_since(start);
 
     const cpress::Header header = read_header_of(input);
@@ -228,6 +281,7 @@ int main(int argc, char** argv) {
         return 2;
     } catch (const std::exception& e) {
         std::cerr << "cpress: " << e.what() << "\n";
+        die_of_stop_signal();
         return 1;
     }
 }

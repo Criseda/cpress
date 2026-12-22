@@ -54,12 +54,13 @@ if(CPRESS_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-# Core library: container format, codec registry, checksum, file I/O, and
-# the memory behind the models' large tables.
+# Core library: container format, codec registry, checksum, file I/O and
+# flushing, and the memory behind the models' large tables.
 set(CPRESS_CORE_SOURCES
     src/codecs.cpp
     src/container.cpp
     src/crc32.cpp
+    src/flush_file.cpp
     src/io.cpp
     src/stream.cpp
     src/table_memory.cpp
@@ -126,6 +127,7 @@ add_executable(cpress-tests
     tests/state_table_test.cpp
     tests/stream_test.cpp
     tests/table_allocator_test.cpp
+    tests/word_counts_test.cpp
     tests/word_transform_test.cpp
     tests/words5_model_test.cpp)
 # bench/ for message_file.hpp, the benchmark tools' reader.

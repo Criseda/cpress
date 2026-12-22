@@ -5,6 +5,7 @@
 #include "codec/buffer_stream.hpp"
 #include "codec/input_window.hpp"
 #include "cpress/stream.hpp"
+#include "text/word_counts.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <new>
 #include <numeric>
 #include <span>
 #include <string>
@@ -89,15 +91,14 @@ private:
     std::array<char, kMaxWordLetters> letters_{};
 };
 
-// A map keyed by words that can be searched with a string_view.
+// Each dictionary word's index, searched with a string_view.
 struct WordHash {
     using is_transparent = void;  // NOLINT(readability-identifier-naming): the standard's name
     [[nodiscard]] std::size_t operator()(std::string_view word) const noexcept {
         return std::hash<std::string_view>{}(word);
     }
 };
-template <typename Value>
-using WordMap = std::unordered_map<std::string, Value, WordHash, std::equal_to<>>;
+using WordIndex = std::unordered_map<std::string, std::uint32_t, WordHash, std::equal_to<>>;
 
 // The code bytes, flags and code lengths of one stream (K, B1, B2 in
 // word_transform.hpp). A code is a number in base K, the code bytes its
@@ -228,20 +229,24 @@ using Occurrences = std::array<std::uint64_t, kByteValues>;
 // The dictionary: words seen at least kMinCount times, as many as there are
 // codes, commonest first, alphabetical within a code length. Ties go to the
 // alphabetically first, so only the input decides.
-[[nodiscard]] std::vector<std::string> choose_words(const WordMap<std::uint64_t>& counts,
+[[nodiscard]] std::vector<std::string> choose_words(const WordCounts& counts,
                                                     const Layout& layout) {
-    std::vector<std::pair<std::string, std::uint64_t>> frequent;
-    for (const auto& [word, count] : counts) {
-        if (count >= kMinCount) frequent.emplace_back(word, count);
-    }
-    std::ranges::sort(frequent, [](const auto& a, const auto& b) {
-        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    struct Counted {
+        std::string_view word;
+        std::uint64_t count = 0;
+    };
+    std::vector<Counted> frequent;
+    counts.for_each([&](std::string_view word, std::uint64_t count) {
+        if (count >= kMinCount) frequent.push_back({.word = word, .count = count});
+    });
+    std::ranges::sort(frequent, [](const Counted& a, const Counted& b) {
+        return a.count != b.count ? a.count > b.count : a.word < b.word;
     });
     frequent.resize(std::min(frequent.size(), layout.capacity()));
 
     std::vector<std::string> words;
     words.reserve(frequent.size());
-    for (auto& entry : frequent) words.push_back(std::move(entry.first));
+    for (const Counted& entry : frequent) words.emplace_back(entry.word);
     const std::size_t one_byte_end = std::min(words.size(), layout.one_byte_codes());
     const std::size_t two_byte_end =
         std::min(words.size(), one_byte_end + (layout.two_byte_leads() * layout.code_count()));
@@ -326,7 +331,7 @@ private:
 };
 
 // Writes the stream's form of `piece`.
-void write_piece(const Layout& layout, const WordMap<std::uint32_t>& code_of, LowerCase& lower,
+void write_piece(const Layout& layout, const WordIndex& code_of, LowerCase& lower,
                  const Piece& piece, Bytes& out) {
     const ByteView run = piece.bytes;
     switch (piece.kind) {
@@ -465,34 +470,37 @@ private:
 struct Dictionary::Choice {
     Layout layout;
     std::vector<std::string> words;
-    WordMap<std::uint32_t> code_of;  // each word's index in `words`
+    WordIndex code_of;  // each word's index in `words`
 };
 
-Dictionary::Dictionary(ByteSource& input, std::size_t block_bytes) {
+std::unique_ptr<const Dictionary::Choice> Dictionary::choose(ByteSource& input,
+                                                             std::size_t block_bytes) {
     Occurrences occurrences{};
-    WordMap<std::uint64_t> counts;
+    WordCounts counts;
     LowerCase lower;
     Pieces pieces(input, block_bytes);
     for (Piece piece = pieces.next(); !piece.bytes.empty(); piece = pieces.next()) {
         for (const std::uint8_t byte : piece.bytes) ++occurrences[byte];
         if (piece.kind != Piece::Kind::Word || !codable(piece.bytes)) continue;
-        const std::string_view word = lower.of(piece.bytes);
-        if (const auto found = counts.find(word); found != counts.end()) {
-            ++found->second;
-        } else {
-            counts.emplace(std::string(word), 1);
-        }
+        counts.add(lower.of(piece.bytes));
     }
 
     Layout layout = choose_layout(occurrences);
     std::vector<std::string> words = choose_words(counts, layout);
-    WordMap<std::uint32_t> code_of;
+    WordIndex code_of;
     code_of.reserve(words.size());
     for (std::size_t i = 0; i < words.size(); ++i) {
         code_of.emplace(words[i], static_cast<std::uint32_t>(i));
     }
-    choice_ =
-        std::make_unique<const Choice>(std::move(layout), std::move(words), std::move(code_of));
+    return std::make_unique<const Choice>(std::move(layout), std::move(words), std::move(code_of));
+}
+
+Dictionary::Dictionary(ByteSource& input, std::size_t block_bytes) {
+    try {
+        choice_ = choose(input, block_bytes);
+    } catch (const std::bad_alloc&) {
+        throw Error("not enough memory to count the input's words");
+    }
 }
 
 Dictionary::~Dictionary() = default;
