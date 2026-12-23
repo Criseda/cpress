@@ -1,5 +1,5 @@
 // Small OS layer for the benchmark runner: peak memory, large pages, child
-// processes, processor affinity.
+// processes, processor affinity and time.
 #pragma once
 
 #include <cstdint>
@@ -26,6 +26,12 @@ std::uint64_t huge_page_bytes_faulted();
 // cannot move it to a slower core mid-run. Returns false if that processor
 // does not exist or the platform cannot pin (macOS has no such call).
 bool pin_to_cpu(int cpu);
+
+// How much this process has run so far, in ticks: time-stamp cycles on
+// Windows, nanoseconds elsewhere. Time spent waiting, or while another
+// process had the processor, is not in it. Only ratios of two counts from
+// one machine mean anything.
+std::uint64_t cpu_ticks();
 
 // Absolute path of the running executable. Falls back to `argv0`.
 std::filesystem::path self_path(const char* argv0);

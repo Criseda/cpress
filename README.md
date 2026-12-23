@@ -216,11 +216,11 @@ cpress-bench --cpu 2 --repeat 3 corpus/enwik8
 - **What it records.** Each file is compressed, decompressed and verified
   in its own process, then one row is appended to `bench-results.csv`:
   git commit, codec, sizes, the archive's CRC-32, bits per byte,
-  nanoseconds per byte and MB/s each way, the number of repeats, peak
-  memory, and how much of each model was on large pages. A file that is
-  ITCH messages from end to end also gets its message count and the
-  archive's bytes per message, and a row for `itch` the number of orders
-  its table had to evict.
+  nanoseconds per byte and MB/s each way, processor time, the number of
+  repeats, peak memory, and how much of each model was on large pages. A
+  file that is ITCH messages from end to end also gets its message count
+  and the archive's bytes per message, and a row for `itch` the number of
+  orders its table had to evict.
 - **Inputs.** See [corpus/README.md](corpus/README.md) for where to get the
   files. `itch` and the word codecs are measured file to file, as `cpress`
   runs them, without holding the input, so a day file of any size can be
@@ -231,9 +231,11 @@ cpress-bench --cpu 2 --repeat 3 corpus/enwik8
   measuring process to logical processor N, which keeps it off the slower
   cores of a processor that has two kinds; `--repeat K` runs the round
   trip K times and reports the fastest of each direction. Compare rows
-  only with rows from the same sitting. A `bench-results.csv` written by an
-  older version has other columns, and the benchmark will not append to
-  it: move it aside.
+  only with rows from the same sitting. To ask whether a change is slower,
+  use `bench/compare.py`: it runs two builds together and compares their
+  processor time, which does not need a quiet machine.
+- **Its CSV.** A `bench-results.csv` written by an older version has other
+  columns, and the benchmark will not append to it: move it aside.
 
 ## Archive format (version 1)
 
@@ -392,7 +394,7 @@ take.*
 | `src/cli/` | The `cpress` tool |
 | `tests/` | Component, golden-archive, round-trip, corruption and mutation tests |
 | `fuzz/` | The decoder's fuzz target, its seeds, and a replay tool for any compiler |
-| `bench/` | The `cpress-bench` runner, the `cpress-columns` splitter and the baseline script |
+| `bench/` | The `cpress-bench` runner, the `cpress-columns` splitter, and the scripts for baselines, comparing two builds, and checksums |
 | `corpus/` | Benchmark inputs (not tracked) |
 | `docs/` | The write-up and its figures, the idea, roadmap, stage briefs and code style |
 

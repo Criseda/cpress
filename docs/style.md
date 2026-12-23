@@ -156,18 +156,27 @@ proves it in one of two ways:
    alignment: identical code can sit at a different address, and loop
    alignment alone can move a timing by a few percent. So a pull request
    with identical code needs nothing more, and every stage that changed
-   such code closes with a quiet-machine timing of every codec it
-   touched, against the stage's start. Identical under one compiler
+   such code closes with a comparison (2) of every codec it touched,
+   against the stage's start. Identical under one compiler
    only proves that one.
-2. **A timing,** wherever the code differs. `cpress-bench` on a quiet
-   machine, on the 30 MB slice, interleaved with the commit before, the
-   fastest of three runs each way, for each codec whose code differs and
-   each compiler it differs under.
-   - Within 1% of the commit before: the same speed. 1% is what this
-     machine can resolve: the fastest of three repeats to about that.
-   - More than 1% slower: run both again, five times each, interleaved,
-     once. If the fastest of five is still more than 1% slower, it is
-     slower. There is no third round.
+2. **A comparison,** wherever the code differs: `bench/compare.py`, for
+   each codec whose code differs and each compiler it differs under. It
+   builds both commits, runs them side by side in time, and compares their
+   processor time, so the machine need not be quiet. It adds rounds until
+   the answer is clear, eight at most. Under WSL both builds run at once on
+   one virtual processor, since Windows moves that between fast and slow
+   cores. Where two models do not fit, as with `words` to `words4`, they
+   take turns there too, and `UNDECIDED` is more likely.
+   - `ok`: within the limit, 1% unless `--limit` says otherwise. The same
+     speed.
+   - `SLOWER`: over the limit. Do not run it again hoping for another
+     answer.
+   - `UNDECIDED` or `SKIPPED`: no answer, and never a pass. The machine was
+     too busy or short of memory; free it and run that codec again.
+
+   The slice is small, and `words5` sizes its tables to the input. A change
+   to table layout, prefetching or access order is also compared with
+   `--megabytes 100`.
 
 What a slower result costs depends on the codec:
 
@@ -195,7 +204,7 @@ pays nothing. MSVC gates because the published numbers come from it.
 
 Do not change code to make the disassembly match. When it differs only
 because code moved (a compiler compiles a file's functions in another
-order, say), time it.
+order, say), compare it.
 
 callgrind can fail a change but never pass one. It counts instructions,
 and cpress's time is mostly memory: a change to layout or access order
@@ -265,10 +274,22 @@ not made.
   fixed file makes the same output whatever our code does. Record it with
   the versions, and run it again only when the file, the tool or its
   settings change.
-- **A speed needs a quiet machine and little else.** One program at a
-  time, pinned, repeated, the minimum taken (stage 4). The input needs to
-  be large enough for a steady rate, minutes of work, not the largest file
-  there is. Re-measure only the rows a change could have moved.
+- **A difference in speed does not need a quiet machine.** "Is this
+  slower?" is `bench/compare.py`'s question, and it answers in minutes
+  (Same speed, above). Do not time two builds by hand, and do not compare
+  rows from different sittings.
+- **A published speed does.** The nanoseconds per byte in the README and
+  the write-up come from `cpress-bench` on a quiet machine: one program at
+  a time, pinned, repeated, the minimum taken (stage 4). Measure them once,
+  when a stage closes, and only the rows it could have moved. On `enwik9`
+  one run gives the size, the checksum and the speed together.
+- **Never run out of memory.** A model takes up to 5.4 GB, on Windows in
+  large pages that cannot be swapped out, so two too many stop the
+  machine. Run codecs through `bench/compare.py` and `bench/checksums.py`:
+  they take turns, and start a run only where its peak
+  (`docs/checksums.md`) fits with 4 GB to spare. By hand, run one
+  `cpress-bench` at a time. WSL's memory comes out of Windows', so never
+  benchmark in both at once.
 - **A target is checked where it is set, once.** A target on a whole file
   is run on the whole file at the commit that closes the stage. During
   development a slice is enough.

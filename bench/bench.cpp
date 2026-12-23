@@ -7,7 +7,8 @@
 // its peak memory is its own. A codec that streams is measured file to
 // file, as cpress runs it. --cpu pins the child to one logical processor,
 // and --repeat keeps the fastest of k round trips. Each row records the
-// archive's CRC-32 and how much of the model got large pages.
+// archive's CRC-32, how much of the model got large pages, and the
+// processor time each way, which bench/compare.py compares builds by.
 #include "checked_stream.hpp"
 #include "codec/buffer_stream.hpp"
 #include "cpress/cpress.hpp"
@@ -30,6 +31,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -155,7 +157,7 @@ constexpr std::string_view kCsvHeader =
     "timestamp_utc,commit,codec,file,original_bytes,compressed_bytes,archive_crc32,"
     "bits_per_byte,messages,bytes_per_message,compress_ns_per_byte,decompress_ns_per_byte,"
     "compress_mb_per_s,decompress_mb_per_s,repeat,peak_mem_mib,compress_peak_mem_mib,"
-    "large_page_mib,evictions";
+    "large_page_mib,evictions,compress_cpu_ticks_per_byte,decompress_cpu_ticks_per_byte";
 
 // True if rows can be appended to `path`: it is missing, empty, or starts
 // with kCsvHeader. Otherwise says why not.
@@ -187,6 +189,10 @@ double per_byte(Clock::duration elapsed, std::uint64_t bytes) {
     if (bytes == 0) return 0.0;
     const double ns = std::chrono::duration<double, std::nano>(elapsed).count();
     return ns / static_cast<double>(bytes);
+}
+
+double per_byte(std::uint64_t ticks, std::uint64_t bytes) {
+    return bytes == 0 ? 0.0 : static_cast<double>(ticks) / static_cast<double>(bytes);
 }
 
 // `value` with `digits` digits after the point.
@@ -222,13 +228,37 @@ Input inspect(const fs::path& path) {
     return input;
 }
 
+// What one direction took: on the clock, and in processor time, which
+// leaves out whatever else ran on the same processor meanwhile.
+struct Elapsed {
+    Clock::duration wall = Clock::duration::max();
+    std::uint64_t cpu = std::numeric_limits<std::uint64_t>::max();
+};
+
+// The smaller of each, which may come from different runs.
+Elapsed fastest(const Elapsed& a, const Elapsed& b) {
+    return {.wall = std::min(a.wall, b.wall), .cpu = std::min(a.cpu, b.cpu)};
+}
+
+// Runs from its construction.
+class Stopwatch {
+public:
+    [[nodiscard]] Elapsed elapsed() const {
+        return {.wall = Clock::now() - wall_, .cpu = platform::cpu_ticks() - cpu_};
+    }
+
+private:
+    Clock::time_point wall_ = Clock::now();
+    std::uint64_t cpu_ = platform::cpu_ticks();
+};
+
 // The archive's size and CRC-32, the fastest of `repeat` each way, and the
 // peak memory after the first compression.
 struct Measurement {
     std::uint64_t archive_size = 0;
     std::uint32_t archive_crc32 = 0;
-    Clock::duration compress = Clock::duration::max();
-    Clock::duration decompress = Clock::duration::max();
+    Elapsed compress;
+    Elapsed decompress;
     std::uint64_t compress_peak_bytes = 0;
 };
 
@@ -253,20 +283,21 @@ std::optional<Measurement> measure_in_memory(const fs::path& path, const cpress:
     const cpress::Bytes input = cpress::read_file(path);
     Measurement result;
     for (int run = 0; run < repeat; ++run) {
-        const auto t0 = Clock::now();
+        const Stopwatch compressing;
         const cpress::Bytes archive = cpress::compress(input, codec);
-        const auto t1 = Clock::now();
+        const Elapsed compress = compressing.elapsed();
         if (run == 0) result.compress_peak_bytes = platform::peak_memory_bytes();
+        const Stopwatch decompressing;
         const cpress::Bytes restored = cpress::decompress(archive);
-        const auto t2 = Clock::now();
+        const Elapsed decompress = decompressing.elapsed();
 
         if (restored != input) {
             std::cerr << "cpress-bench: ROUND TRIP MISMATCH\n";
             return {};
         }
         if (!same_archive_as_first(result, run, archive.size(), cpress::crc32(archive))) return {};
-        result.compress = std::min(result.compress, t1 - t0);
-        result.decompress = std::min(result.decompress, t2 - t1);
+        result.compress = fastest(result.compress, compress);
+        result.decompress = fastest(result.decompress, decompress);
     }
     return result;
 }
@@ -319,26 +350,26 @@ std::optional<Measurement> measure_streamed(const fs::path& path, const Input& i
     const TemporaryFile archive_file;
     Measurement result;
     for (int run = 0; run < repeat; ++run) {
-        const auto t0 = Clock::now();
+        const Stopwatch compressing;
         cpress::compress_file(path, archive_file.path(), codec);
-        const auto t1 = Clock::now();
+        const Elapsed compress = compressing.elapsed();
         if (run == 0) result.compress_peak_bytes = platform::peak_memory_bytes();
 
         const auto [archive_size, archive_crc] = size_and_crc(archive_file.path());
         DiscardingSink discarded;
         cpress::detail::ChecksumSink restored(discarded);
-        const auto t2 = Clock::now();
+        const Stopwatch decompressing;
         cpress::detail::FileSource archive(archive_file.path());
         cpress::decompress(archive, archive_size, restored);
-        const auto t3 = Clock::now();
+        const Elapsed decompress = decompressing.elapsed();
 
         if (restored.bytes() != input.size || restored.crc() != input.crc32) {
             std::cerr << "cpress-bench: ROUND TRIP MISMATCH\n";
             return {};
         }
         if (!same_archive_as_first(result, run, archive_size, archive_crc)) return {};
-        result.compress = std::min(result.compress, t1 - t0);
-        result.decompress = std::min(result.decompress, t3 - t2);
+        result.compress = fastest(result.compress, compress);
+        result.decompress = fastest(result.decompress, decompress);
     }
     return result;
 }
@@ -407,8 +438,8 @@ int run_one(const Options& options) {
         bytes_per_message = fixed(ratio, 4);
         bytes_per_message_shown = fixed(ratio, 3);
     }
-    const double compress_ns = per_byte(measured->compress, input.size);
-    const double decompress_ns = per_byte(measured->decompress, input.size);
+    const double compress_ns = per_byte(measured->compress.wall, input.size);
+    const double decompress_ns = per_byte(measured->decompress.wall, input.size);
     const double compress_mb = megabytes_per_second(compress_ns);
     const double decompress_mb = megabytes_per_second(decompress_ns);
     // Each round trip builds a model to compress and then one to decompress,
@@ -451,7 +482,9 @@ int run_one(const Options& options) {
         << ',' << bytes_per_message << ',' << std::setprecision(2) << compress_ns << ','
         << decompress_ns << ',' << std::setprecision(3) << compress_mb << ',' << decompress_mb
         << ',' << std::setprecision(2) << options.repeat << ',' << peak_mib << ','
-        << compress_peak_mib << ',' << large_page_mib << ',' << evictions << "\n";
+        << compress_peak_mib << ',' << large_page_mib << ',' << evictions << ','
+        << per_byte(measured->compress.cpu, input.size) << ','
+        << per_byte(measured->decompress.cpu, input.size) << "\n";
     return 0;
 }
 
