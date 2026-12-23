@@ -88,6 +88,12 @@ private:
 // The transformed stream of `input`, whole.
 [[nodiscard]] Bytes forward(ByteView input);
 
+// The most bytes forward() writes for an input of `original_size` bytes, or
+// the largest number there is if that would not fit. A decoder refuses a
+// larger stream before decoding it: a dictionary gives no output, so without
+// this a small archive claiming no data could keep a decoder busy.
+[[nodiscard]] std::uint64_t max_stream_size(std::uint64_t original_size) noexcept;
+
 // Writes the bytes `transformed` stands for to `output`: exactly
 // `original_size` of them. The stream is untrusted: anything malformed, or
 // of the wrong size, throws Error before more than `original_size` bytes are

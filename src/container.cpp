@@ -82,7 +82,8 @@ Bytes decompress(ByteView archive) {
     }
 
     Bytes out;
-    codec.decode(archive.subspan(kHeaderSize), header.original_size, out);
+    detail::decode_within_memory(
+        [&] { codec.decode(archive.subspan(kHeaderSize), header.original_size, out); });
 
     if (out.size() != header.original_size) {
         throw Error("corrupt archive: decoded size does not match the header");

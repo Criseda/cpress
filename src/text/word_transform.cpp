@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <numeric>
@@ -534,6 +535,27 @@ Bytes forward(ByteView input) {
     codec::VectorSink sink(stream);
     static_cast<void>(dictionary.forward(source, sink));
     return stream;
+}
+
+std::uint64_t max_stream_size(std::uint64_t original_size) noexcept {
+    // K, the code bytes, the flags, B1 and B2; then the line feed that ends
+    // the dictionary.
+    constexpr std::uint64_t kMostLayoutBytes = 1 + kMaxCodeBytes + kFlagCount + 2;
+    constexpr std::uint64_t kMostFixedBytes = kMostLayoutBytes + 1;
+
+    // In the text, two for each byte of input: an escape and the byte, or a
+    // flag and a three-byte code for a word of two letters or more.
+    constexpr std::uint64_t kMostTextBytes = 2;
+    static_assert(1 + 3 <= kMostTextBytes * kMinWordLetters);
+    // In the dictionary, less than one: a word and its line feed, for a word
+    // the input holds at least kMinCount times.
+    constexpr std::uint64_t kMostDictionaryBytes = 1;
+    static_assert(kMinWordLetters + 1 <= kMostDictionaryBytes * kMinCount * kMinWordLetters);
+
+    constexpr std::uint64_t kMostPerByte = kMostTextBytes + kMostDictionaryBytes;
+    constexpr std::uint64_t kLargest = std::numeric_limits<std::uint64_t>::max();
+    if (original_size > (kLargest - kMostFixedBytes) / kMostPerByte) return kLargest;
+    return kMostFixedBytes + (kMostPerByte * original_size);
 }
 
 void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,

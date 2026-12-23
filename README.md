@@ -310,7 +310,9 @@ escape before any byte that would be read as a code or a flag
 is coded as `mix9` codes bytes, with an order-7 table too and levels up to
 25: 4.3 MiB of model at level 10, 4,228.4 MiB at 25. The decoder checks
 every field of the stream as it reads it, and the stream must expand to
-exactly the header's original size.
+exactly the header's original size. No input of `n` bytes has a stream of
+more than 3`n` + 135 bytes, so the decoder refuses a larger one before it
+decodes any of it.
 
 `words2` codes the same stream with the same model and shortcuts
 ([docs/stages/stage-8.md](docs/stages/stage-8.md)). While a long match runs,

@@ -91,9 +91,9 @@ void levelled_decode(ByteView payload, std::uint64_t original_size, Bytes& outpu
 
 // The word codecs, 5 to 9: the word transform (text/word_transform.hpp),
 // then the model on its stream. The payload is the level, the stream's size
-// (8 bytes), then the coded stream. All untrusted: the level is checked,
-// BitwiseDecoder holds the size to the payload, and text::inverse holds the
-// stream to the original size.
+// (8 bytes), then the coded stream. All untrusted: the level is checked, the
+// size is held to the original size here and to the payload by
+// BitwiseDecoder, and text::inverse holds the stream to the original size.
 //
 // Both directions stream, holding only the model. The encoder reads its
 // input three times: to choose the dictionary, to measure the stream, and
@@ -153,6 +153,10 @@ void words_decode_stream(ByteSource& payload, std::uint64_t payload_size,
     }
     const std::uint64_t size =
         cpress::detail::load_little_endian(head.subspan(kLevelBytes, kStreamSizeBytes));
+    if (size > text::max_stream_size(original_size)) {
+        throw Error("corrupt archive: " + std::string(Name) +
+                    " stream is larger than any of the original size");
+    }
     auto predictor = make_levelled_model<Model, Name>(level);
     BitwiseDecoder stream(predictor, payload, payload_size - head.size(), size);
     text::inverse(stream, original_size, output);
