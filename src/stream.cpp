@@ -137,9 +137,11 @@ public:
 
     // Gives the complete file the name `output`. It is flushed first, so
     // that a power cut cannot leave the name on a file with bytes missing.
-    void publish(const fs::path& output, bool replace) const {
+    // A flush can take seconds, so this is the last chance to stop.
+    void publish(const fs::path& output, const FileOptions& options) const {
         detail::flush_to_disk(file_);
-        if (!replace && link_to(output)) return;
+        check_stop(options.stop);
+        if (!options.replace && link_to(output)) return;
         std::error_code ec;
         fs::rename(file_, output, ec);
         if (ec) throw Error("cannot write '" + output.string() + "': " + ec.message());
@@ -198,7 +200,7 @@ void compress_file(const fs::path& input, const fs::path& output, const Codec& c
                         std::span(header).subspan(detail::kCrcOffset, detail::kCrcBytes));
         archive.close();
     }
-    temporary.publish(output, options.replace);
+    temporary.publish(output, options);
 }
 
 void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& output) {
@@ -245,7 +247,7 @@ void decompress_file(const fs::path& archive, const fs::path& output, const File
         decompress(source, size, data);
         data.close();
     }
-    temporary.publish(output, options.replace);
+    temporary.publish(output, options);
 }
 
 }  // namespace cpress

@@ -61,7 +61,7 @@ struct FileOptions {
     // Unless null, a flag that another thread or a signal handler may set
     // to end the run with an Error, as any failure ends it. It is looked at
     // as each block is read or written, so a codec that cannot stream
-    // finishes coding first.
+    // finishes coding first, and just before the output gets its name.
     const std::atomic<bool>* stop = nullptr;
 };
 

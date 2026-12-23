@@ -12,6 +12,7 @@
 #include "cpress/cpress.hpp"
 #include "cpress/io.hpp"
 #include "cpress/stream.hpp"
+#include "flush_file.hpp"
 #include "itch/message_model.hpp"
 #include "itch/schema.hpp"
 #include "model/frozen/context_mix.hpp"
@@ -296,6 +297,18 @@ void test_replaces_only_if_told() {
     CHECK(scratch.names() == (std::vector<std::string>{"archive.cpz", "input", "output"}));
 }
 
+// A flush is a precaution: a file that cannot be opened again, here because
+// it is not there, is no error.
+void test_flush_that_cannot_open_is_no_error() {
+    const ScratchDirectory scratch;
+    const fs::path file = scratch.file("file");
+    CHECK(!throws_error([&] { cpress::detail::flush_to_disk(file); }));
+    CHECK(scratch.names().empty());
+    cpress::write_file(file, cpress::Bytes{1, 2, 3});
+    CHECK(!throws_error([&] { cpress::detail::flush_to_disk(file); }));
+    CHECK(cpress::read_file(file) == (cpress::Bytes{1, 2, 3}));
+}
+
 // A run whose stop flag is set, before it or part way, throws and leaves
 // nothing, whether its codec streams or not.
 void test_stopped_run_leaves_nothing() {
@@ -452,6 +465,7 @@ void run_stream_tests() {
         test_bad_archive_leaves_nothing();
         test_taken_temporary_names_are_untouched();
         test_replaces_only_if_told();
+        test_flush_that_cannot_open_is_no_error();
         test_stopped_run_leaves_nothing();
     } catch (const std::exception& e) {
         ++g_failures;

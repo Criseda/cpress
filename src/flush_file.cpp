@@ -23,39 +23,41 @@
 namespace cpress::detail {
 namespace {
 
-[[noreturn]] void throw_not_flushed(const std::filesystem::path& file, std::error_code reason) {
-    throw Error("cannot flush '" + file.string() + "' to disk: " + reason.message());
+// Throws Error for the `result` of a flush, unless it is success or says
+// only that there is no such thing here.
+void check_flushed(const std::filesystem::path& file, std::error_code result) {
+    const bool cannot_flush =
+        result == std::errc::invalid_argument || result == std::errc::function_not_supported ||
+        result == std::errc::not_supported || result == std::errc::operation_not_supported;
+    if (!result || cannot_flush) return;
+    throw Error("cannot flush '" + file.string() + "' to disk: " + result.message());
 }
 
 }  // namespace
 
+// Both open the file for writing: some systems flush no other handle.
+
 #ifdef _WIN32
 
 void flush_to_disk(const std::filesystem::path& file) {
-    const auto last_error = [] {
-        return std::error_code(static_cast<int>(GetLastError()), std::system_category());
-    };
     HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) throw_not_flushed(file, last_error());
-    const std::error_code result = FlushFileBuffers(handle) != 0 ? std::error_code() : last_error();
+    if (handle == INVALID_HANDLE_VALUE) return;
+    const DWORD error = FlushFileBuffers(handle) != 0 ? ERROR_SUCCESS : GetLastError();
     CloseHandle(handle);
-    if (result) throw_not_flushed(file, result);
+    check_flushed(file, std::error_code(static_cast<int>(error), std::system_category()));
 }
 
 #else
 
 void flush_to_disk(const std::filesystem::path& file) {
-    const auto last_error = [] { return std::error_code(errno, std::generic_category()); };
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): how POSIX declares it
-    const int descriptor = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
-    if (descriptor < 0) throw_not_flushed(file, last_error());
-    const std::error_code result = ::fsync(descriptor) == 0 ? std::error_code() : last_error();
+    const int descriptor = ::open(file.c_str(), O_WRONLY | O_CLOEXEC);
+    if (descriptor < 0) return;
+    const int error = ::fsync(descriptor) == 0 ? 0 : errno;
     ::close(descriptor);
-    // invalid_argument: a file system with nothing to flush, which is no
-    // reason to lose the file.
-    if (result && result != std::errc::invalid_argument) throw_not_flushed(file, result);
+    check_flushed(file, std::error_code(error, std::generic_category()));
 }
 
 #endif

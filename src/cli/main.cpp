@@ -80,10 +80,12 @@ void stop_on_signals() {
     }
 }
 
-// If a signal ended the run, dies of it, now that the run has cleaned up:
-// a shell running a loop stops the loop only if it sees that.
+// If a signal asked the run to end, dies of it, now that the run has
+// cleaned up, or had finished already: a shell running a loop stops the
+// loop only if it sees that.
 void die_of_stop_signal() {
     if (g_stop_signal == 0) return;
+    std::cout.flush();
     std::signal(g_stop_signal, SIG_DFL);
     std::raise(g_stop_signal);
 }
@@ -190,6 +192,7 @@ int run_compress(const Options& options) {
     const double seconds = seconds_since(start);
 
     report(input, output, fs::file_size(input), fs::file_size(output), seconds, codec->name);
+    die_of_stop_signal();
     return 0;
 }
 
@@ -220,6 +223,7 @@ int run_decompress(const Options& options) {
     const cpress::Codec* codec = cpress::find_codec(header.codec_id);
     report(input, output, fs::file_size(input), fs::file_size(output), seconds,
            codec != nullptr ? codec->name : std::string_view{"?"});
+    die_of_stop_signal();
     return 0;
 }
 
