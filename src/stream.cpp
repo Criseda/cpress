@@ -1,5 +1,5 @@
 // Streaming compression and decompression, file to file: each output is
-// written to a temporary file and renamed into place only once it is whole.
+// written to a temporary file and given its name only once it is whole.
 #include "cpress/stream.hpp"
 
 #include "checked_stream.hpp"
@@ -7,8 +7,10 @@
 #include "container.hpp"
 #include "cpress/cpress.hpp"
 #include "cpress/io.hpp"
+#include "flush_file.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -23,15 +25,42 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// A file written in order, replacing any that was there.
+// Throws Error if the caller has set the flag that ends the run.
+void check_stop(const std::atomic<bool>* stop) {
+    if (stop != nullptr && *stop) throw Error("stopped before the output was complete");
+}
+
+// Passes on what another source gives, unless the run is to stop.
+class StoppableSource final : public ByteSource {
+public:
+    StoppableSource(ByteSource& source, const std::atomic<bool>* stop) noexcept
+        : source_(&source), stop_(stop) {}
+
+    std::size_t read(std::span<std::uint8_t> buffer) override {
+        check_stop(stop_);
+        return source_->read(buffer);
+    }
+
+    void rewind() override {
+        source_->rewind();
+    }
+
+private:
+    ByteSource* source_;             // not owned
+    const std::atomic<bool>* stop_;  // not owned; may be null
+};
+
+// A file written in order, replacing any that was there, unless the run is
+// to stop.
 class FileSink final : public ByteSink {
 public:
-    explicit FileSink(const fs::path& path)
-        : path_(path), file_(path, std::ios::binary | std::ios::trunc) {
+    FileSink(const fs::path& path, const std::atomic<bool>* stop)
+        : path_(path), file_(path, std::ios::binary | std::ios::trunc), stop_(stop) {
         if (!file_) throw Error("cannot create '" + path.string() + "'");
     }
 
     void write(ByteView bytes) override {
+        check_stop(stop_);
         file_.write(reinterpret_cast<const char*>(bytes.data()),
                     static_cast<std::streamsize>(bytes.size()));
         if (!file_) fail();
@@ -44,7 +73,7 @@ public:
         write(bytes);
     }
 
-    // Flushes and closes. Throws Error if anything was not written.
+    // Closes the file. Throws Error if anything was not written.
     void close() {
         file_.close();
         if (!file_) fail();
@@ -57,7 +86,14 @@ private:
 
     fs::path path_;
     std::ofstream file_;
+    const std::atomic<bool>* stop_;  // not owned; may be null
 };
+
+// True if anything has the name, a broken symbolic link included.
+bool is_taken(const fs::path& path) {
+    std::error_code ignored;
+    return fs::exists(fs::symlink_status(path, ignored));
+}
 
 // Creates a directory beside `output` to write in until the output is
 // complete: `output` with ".cpress-tmp" and, if taken, a number. Creating
@@ -70,9 +106,7 @@ fs::path create_directory_beside(const fs::path& output) {
         if (i > 0) directory += std::to_string(i);
         std::error_code ec;
         if (fs::create_directory(directory, ec)) return directory;
-        // A name is taken by anything, a broken symbolic link included.
-        std::error_code ignored;
-        if (!fs::exists(fs::symlink_status(directory, ignored))) {
+        if (!is_taken(directory)) {
             throw Error("cannot write '" + output.string() + "': " + ec.message());
         }
     }
@@ -101,15 +135,31 @@ public:
         return file_;
     }
 
-    // Moves the complete file to `output`, replacing the file there rather
-    // than writing into it.
-    void rename_to(const fs::path& output) const {
+    // Gives the complete file the name `output`. It is flushed first, so
+    // that a power cut cannot leave the name on a file with bytes missing.
+    // A flush can take seconds, so this is the last chance to stop.
+    void publish(const fs::path& output, const FileOptions& options) const {
+        detail::flush_to_disk(file_);
+        check_stop(options.stop);
+        if (!options.replace && link_to(output)) return;
         std::error_code ec;
         fs::rename(file_, output, ec);
         if (ec) throw Error("cannot write '" + output.string() + "': " + ec.message());
     }
 
 private:
+    // Gives the file `output` as a second name, which, unlike a rename,
+    // fails if the name is taken: then throws Error. The destructor removes
+    // the first name. False on a file system without hard links, such as
+    // exFAT, where a file that appears between this and a rename is lost.
+    [[nodiscard]] bool link_to(const fs::path& output) const {
+        std::error_code ec;
+        fs::create_hard_link(file_, output, ec);
+        if (!ec) return true;
+        if (is_taken(output)) throw Error("'" + output.string() + "' already exists");
+        return false;
+    }
+
     fs::path directory_;
     fs::path file_;
 };
@@ -120,13 +170,12 @@ private:
 
 }  // namespace
 
-// The archive is written as a temporary file and renamed at the end, so a
-// compression that fails leaves any file that was at `output` as it was.
-void compress_file(const fs::path& input, const fs::path& output, const Codec& codec) {
+void compress_file(const fs::path& input, const fs::path& output, const Codec& codec,
+                   const FileOptions& options) {
     const std::uint64_t size = detail::size_of_regular_file(input);
     const TemporaryOutput temporary(output);
     {
-        FileSink archive(temporary.file());
+        FileSink archive(temporary.file(), options.stop);
         // The CRC-32 of the input is not known until it has been read, so
         // the header goes out with a zero in its place, which is put right
         // at the end.
@@ -134,7 +183,8 @@ void compress_file(const fs::path& input, const fs::path& output, const Codec& c
         std::uint32_t crc = 0;
         if (codec.encode_stream != nullptr) {
             detail::FileSource source(input);
-            codec.encode_stream(source, size, archive);
+            StoppableSource stoppable(source, options.stop);
+            codec.encode_stream(stoppable, size, archive);
             if (source.bytes() != size) throw_changed_size(input);
             crc = source.crc();
         } else {
@@ -150,7 +200,7 @@ void compress_file(const fs::path& input, const fs::path& output, const Codec& c
                         std::span(header).subspan(detail::kCrcOffset, detail::kCrcBytes));
         archive.close();
     }
-    temporary.rename_to(output);
+    temporary.publish(output, options);
 }
 
 void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& output) {
@@ -188,16 +238,16 @@ void decompress(ByteView archive, ByteSink& output) {
     decompress(source, archive.size(), output);
 }
 
-void decompress_file(const fs::path& archive, const fs::path& output) {
+void decompress_file(const fs::path& archive, const fs::path& output, const FileOptions& options) {
     const std::uint64_t size = detail::size_of_regular_file(archive);
     detail::FileSource source(archive);
     const TemporaryOutput temporary(output);
     {
-        FileSink data(temporary.file());
+        FileSink data(temporary.file(), options.stop);
         decompress(source, size, data);
         data.close();
     }
-    temporary.rename_to(output);
+    temporary.publish(output, options);
 }
 
 }  // namespace cpress

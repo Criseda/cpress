@@ -2208,6 +2208,30 @@ compressing and 728.2 decompressing. The decompressor for the
 benchmark now holds codec 9 only: its source zips to 88,813 bytes, so
 the total is 144,019,861.
 
+### After `v1.6`: the word counts' memory
+
+To choose its dictionary, a word codec first counts every distinct word
+of the input, in memory that grows with them (#58). The counts were a
+`std::unordered_map` of strings; they are now packed records and a hash
+table of 8-byte slots (`src/text/word_counts.hpp`), with the same words
+chosen and so the same archives. Peak private memory of the counting
+alone, before the model is allocated, MSVC 19.52:
+
+| Input | Before, MiB | After, MiB |
+|---|---|---|
+| `enwik8` | 33 | 16 |
+| 54 MB of random 8-letter words | 512 | 166 |
+| 108 MB of the same | 1,021 | 328 |
+| 200 MB of base64, in lines of 76 | 71 | 24 |
+
+That is about 3 bytes for each input byte in the worst of these, where it
+was 10. A limit would mean dropping words, which changes archives, so it
+waits for a new codec.
+
+The word transform alone on the 30 MB slice, ns a byte, before and after:
+counting 6.9 and 6.2 under MSVC, 7.8 and 5.4 under GCC 13.3; writing the
+stream and undoing it are the same within 2.5%.
+
 ## References
 
 1. Matt Mahoney, *Data Compression Explained*, Dell, 2010–2012; last

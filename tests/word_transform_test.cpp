@@ -4,11 +4,13 @@
 #include "check.hpp"
 
 #include "codec/buffer_stream.hpp"
+#include "cpress/stream.hpp"
 #include "text/word_transform.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -175,6 +177,20 @@ void test_block_edges_change_nothing() {
     }
 }
 
+// A source with no memory left: what the word counts running out looks like.
+class ExhaustedSource final : public ByteSource {
+public:
+    std::size_t read(std::span<std::uint8_t> /*buffer*/) override {
+        throw std::bad_alloc();
+    }
+};
+
+// Running out of memory while counting is an Error, as it is for a model.
+void test_out_of_memory_is_an_error() {
+    ExhaustedSource source;
+    CHECK(throws_error([&] { const text::Dictionary dictionary(source); }));
+}
+
 }  // namespace
 
 void run_word_transform_tests() {
@@ -185,6 +201,7 @@ void run_word_transform_tests() {
     test_original_size();
     test_malformed_layouts();
     test_mutations();
+    test_out_of_memory_is_an_error();
 }
 
 }  // namespace cpress::test

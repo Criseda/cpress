@@ -174,13 +174,17 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
 ```
 
 - **Files are safe.** `cpress` does not start if the output exists, unless
-  you pass `-f`. It checks once, so a file that appears at that name while
-  it runs is replaced (issue #59). The output is written under a temporary
-  name and renamed into place once it is complete, so a failed run leaves
-  no partial file and any old one as it was; a run that is killed leaves
-  its `.cpress-tmp` directory behind (issue #60). `-f` replaces the file
-  rather than writing into it: a symbolic link at the output's name becomes
-  a regular file, and the new file has default permissions.
+  you pass `-f`, and a file that appears at that name while it runs is left
+  as it was too. The output is written under a temporary name, flushed to
+  disk and given its own name once it is complete, so a failed run leaves
+  no partial file and any old one as it was. Ctrl-C ends a run the same
+  way, within a block of about a megabyte for `itch` and the word codecs;
+  `order0`, `mix6` and `mix9` finish coding first. A second Ctrl-C ends it
+  at once, which, like any other kill, leaves the `.cpress-tmp` directory
+  behind. `-f` replaces the file rather than writing into it: a symbolic
+  link at the output's name becomes a regular file, and the new file has
+  default permissions. It replaces nothing else, such as a directory or a
+  device.
 - **Memory.** Every model is sized to its input, and decompression needs
   the same model as compression did. The default, `words5`, takes 161 MiB
   for a small file and 1,426 MiB at its largest; `mix9` 4.3 to 980 MiB,
@@ -197,8 +201,10 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   the stream, the output nor the archive, so on text their model is
   nearly all the memory they need: 4,228 MiB (`words`) to 5,417 MiB
   (`words4`) at its largest. `words4` peaks at 5,429 MiB decompressing
-  `enwik9`, `words5` at 1,460 MiB. Compressing also counts every distinct
-  word, with no limit: 108 MB of random words took 1,020 MiB (issue #58).
+  `enwik9`, `words5` at 1,460 MiB. Compressing first counts every distinct
+  word, before the model is allocated, in memory that grows with them:
+  16 MiB for `enwik8`, but 328 MiB for 108 MB of random words, and past
+  about 500 MB of those more than `words5` itself.
 
 ## Benchmark
 
