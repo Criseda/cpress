@@ -9,5 +9,5 @@
 
 **Speed** (any change to code that runs while coding; Same speed in `docs/style.md`):
 - Machine code: identical under MSVC / GCC / both / neither
-- Where not identical, timings (codec, compiler, before -> after ns/B):
+- Where not identical, `bench/compare.py`'s lines (codec, direction, change, verdict), for each compiler:
 - Over 1% slower (codec 9 under either compiler blocks; a frozen codec over 3% under MSVC blocks; identical code is placement; the rest recorded):

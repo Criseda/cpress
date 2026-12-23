@@ -41,6 +41,9 @@ ctest --test-dir build -C Release --output-on-failure
 build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
 ```
 
+- `python bench/compare.py` says whether the working tree is slower than
+  `origin/main`; `--codec`, `--base` and `--limit` choose what is compared.
+- `python bench/checksums.py` checks every codec's output on real data.
 - `-DCPRESS_SANITIZE=ON` adds ASan and UBSan (GCC and Clang only).
 - `-DCPRESS_FUZZ=ON` builds `cpress-fuzz`, the decoder under libFuzzer
   (Clang only, so CI only here); `cpress-fuzz-replay <file>` reproduces
@@ -66,6 +69,22 @@ build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
    reach the large tables; passing them alone proves little.
 6. Standard library only. No new dependencies.
 
+## Benchmarking
+
+- **Is it slower?** Run `bench/compare.py`, under Windows for MSVC and under
+  WSL for GCC. The machine may be in use: do not wait for a quiet one, and
+  do not time builds by hand. `UNDECIDED` and `SKIPPED` are not passes.
+- **Did the output change?** Run `bench/checksums.py`, also on a machine in
+  use.
+- **How fast is it?** Only for numbers that will be published, once a stage:
+  ask the user for a quiet machine, then `cpress-bench --cpu 2 --repeat 3`.
+- **Do not run the machine out of memory.** `words` to `words4` take 4 to
+  5.4 GB each, in pages Windows cannot swap out. The scripts run one at a
+  time and check that a run fits, so never start two, never run
+  `cpress-bench` beside one, and never benchmark in Windows and WSL at once.
+- Both can take over ten minutes with every codec: run them in the
+  background and read the output when they end.
+
 ## Definition of done for a change
 
 - Builds with no warnings on MSVC and GCC or Clang.
@@ -78,7 +97,8 @@ build/Release/cpress-bench corpus/enwik8        # build/cpress-bench off Windows
   coder, codec loops, word transform) that claims no speed change shows
   that too: the same machine code, or the numbers. Measure what the claim needs and no
   more: sizes once per change to the predictions, baselines once per file
-  and tool version, speeds on a quiet machine and a slice. See Measurement in `docs/style.md`.
+  and tool version, differences in speed with `bench/compare.py`. See
+  Measurement in `docs/style.md`.
 - README and `cpress.hpp` updated if the format or roadmap changed.
 - The pull request's Output and Speed lines (its template) filled in, so
   a skipped checksum run or timing is visible.

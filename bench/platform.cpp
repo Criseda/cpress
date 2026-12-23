@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <limits>
 #include <optional>
@@ -99,6 +100,12 @@ bool pin_to_cpu(int cpu) {
     return SetProcessAffinityMask(GetCurrentProcess(), mask) != 0;
 }
 
+std::uint64_t cpu_ticks() {
+    ULONG64 cycles = 0;
+    if (QueryProcessCycleTime(GetCurrentProcess(), &cycles) == 0) return 0;
+    return cycles;
+}
+
 std::filesystem::path self_path(const char* argv0) {
     std::string buffer(32768, '\0');
     const DWORD length =
@@ -178,6 +185,13 @@ std::uint64_t peak_memory_bytes() {
 #else
     return max_rss * 1024;  // kibibytes
 #endif
+}
+
+std::uint64_t cpu_ticks() {
+    std::timespec used{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0) return 0;
+    return (static_cast<std::uint64_t>(used.tv_sec) * 1'000'000'000U) +
+           static_cast<std::uint64_t>(used.tv_nsec);
 }
 
 #ifdef __linux__
