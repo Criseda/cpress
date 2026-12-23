@@ -1,7 +1,7 @@
 // OrderTable: an order added is found and one removed is not; each stock's
 // list holds its live orders newest first; a full bucket evicts its oldest
 // order exactly as a delete would; and no sequence of operations takes a
-// walk off a list.
+// walk off a list, or makes it long.
 #include "check.hpp"
 
 #include "itch/order_table.hpp"
@@ -19,6 +19,12 @@ namespace {
 
 using itch::Order;
 using itch::OrderTable;
+
+// The most blocks a list of `live` orders may be in: two neighbours hold
+// more than one block can.
+std::uint32_t most_blocks(std::uint32_t live) {
+    return 1 + (2 * live / (OrderTable::kBlockOrders + 1));
+}
 
 // The references of a stock's live orders, newest first, read through at().
 std::vector<std::uint64_t> listed(OrderTable& table, std::uint16_t locate) {
@@ -154,7 +160,7 @@ void test_place_of_and_at_agree() {
     constexpr std::uint16_t kLocate = 12;
     constexpr std::uint16_t kNeighbour = 13;
     constexpr std::uint16_t kEmpty = 14;
-    constexpr std::uint32_t kOrders = 40;
+    constexpr std::uint32_t kOrders = 3 * OrderTable::kBlockOrders;
     OrderTable table(12);
     for (std::uint32_t i = 0; i < kOrders; ++i) {
         table.add(500 + (4 * std::uint64_t{i}), 100, 5'000, kLocate, itch::kBuy);
@@ -205,6 +211,34 @@ void test_reused_reference_replaces_the_order() {
     CHECK(table.evictions() == 0);
 }
 
+// A list thinned to be as slow to walk as it can be made: many orders, then
+// all removed but one in each block's worth. Every order left was once a step
+// and a cache miss, and an archive of 1,330 bytes took 93 s to decode.
+void test_thinned_list_is_a_short_walk() {
+    constexpr std::uint16_t kLocate = 5;
+    constexpr std::uint32_t kLeft = 1'000;
+    OrderTable table(17);
+    for (std::uint32_t i = 0; i < kLeft * OrderTable::kBlockOrders; ++i) {
+        table.add(i, 100, 5'000, kLocate, itch::kBuy);
+    }
+    CHECK(table.blocks_of(kLocate) <= most_blocks(table.live(kLocate)));
+
+    std::vector<std::uint64_t> left;  // newest first
+    for (std::uint32_t i = 0; i < kLeft * OrderTable::kBlockOrders; ++i) {
+        Order* order = table.find(i);
+        if (order == nullptr) continue;  // evicted
+        if (i % OrderTable::kBlockOrders == 0) {
+            left.insert(left.begin(), i);
+        } else {
+            table.remove(*order);
+        }
+    }
+    CHECK(left.size() > kLeft / 2);
+    CHECK(table.live(kLocate) == left.size());
+    CHECK(table.blocks_of(kLocate) <= most_blocks(table.live(kLocate)));
+    CHECK(listed(table, kLocate) == left);
+}
+
 // The invariant, under everything at once: the smallest table, so almost
 // every add evicts; reused references; a few stocks. After every operation
 // each list is walked and checked. Under ASan, nothing is read outside.
@@ -231,6 +265,7 @@ void test_invariant_under_random_operations() {
 
         std::size_t listed_orders = 0;
         for (std::uint16_t locate = 0; locate < kStocks; ++locate) {
+            if (table.blocks_of(locate) > most_blocks(table.live(locate))) ++broken;
             int newer = kOperations;
             for (std::uint32_t place = 0; place < table.live(locate); ++place) {
                 const Order& order = table.at(locate, place);
@@ -262,6 +297,7 @@ void run_order_table_tests() {
     test_full_bucket_evicts_the_smallest_reference();
     test_place_of_and_at_agree();
     test_reused_reference_replaces_the_order();
+    test_thinned_list_is_a_short_walk();
     test_invariant_under_random_operations();
 }
 

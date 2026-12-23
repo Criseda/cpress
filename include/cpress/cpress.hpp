@@ -25,7 +25,7 @@
 //   3   mix9    level 10-23, coded bits; 4.3-980.4 MiB        v0.3
 //   4   itch    level 10-23, coded bits of ITCH 5.0 messages  v0.5
 //               without length prefix, or stray bytes
-//               (docs/stages/stage-5.md); 12.3-364 MiB
+//               (docs/stages/stage-5.md); 12.3-376 MiB
 //   5   words   level 10-25, the word stream's size (8        v1.1
 //               bytes), the stream as coded bits.
 //               The stream is the input with frequent words
