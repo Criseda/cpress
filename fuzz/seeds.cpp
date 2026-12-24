@@ -1,13 +1,16 @@
 // cpress-fuzz-seeds: writes the fuzzer's first inputs, an archive of each
 // sample below through every codec in the registry. A new codec gets its
-// seeds without a change here.
+// seeds without a change here, but codec 10's are made at its smallest
+// level: it never chooses one the fuzz target takes.
 //
 //   cpress-fuzz-seeds <directory>
 //
 // The files are named <codec>-<sample>.cpz. The fuzzer starts from valid
 // archives, so its first mutations already reach deep into each decoder;
 // from random bytes it would spend most of its time on the header.
+#include "check.hpp"
 #include "itch_sample.hpp"
+#include "words6_at_level.hpp"
 
 #include "cpress/cpress.hpp"
 #include "cpress/io.hpp"
@@ -33,7 +36,7 @@ struct Sample {
     cpress::Bytes data;
 };
 
-// Text whose words repeat, so that codecs 5 to 9 build a dictionary and
+// Text whose words repeat, so that codecs 5 to 10 build a dictionary and
 // the match models find matches.
 cpress::Bytes text_sample() {
     constexpr std::string_view kSentence =
@@ -68,12 +71,19 @@ cpress::Bytes random_sample() {
     return data;
 }
 
+// The codec that makes the seeds of `codec`.
+cpress::Codec seed_codec(const cpress::Codec& codec) {
+    if (codec.id != cpress::test::kWords6Id) return codec;
+    return cpress::test::words6_at_level<cpress::model::Words6Model::kMinLevel>();
+}
+
 std::vector<Sample> samples() {
     std::vector<Sample> out;
     out.push_back({"empty", {}});
     out.push_back({"text", text_sample()});
     out.push_back({"messages", messages_sample()});
     out.push_back({"random", random_sample()});
+    out.push_back({"code", cpress::test::sample_code(1'000)});
     return out;
 }
 
@@ -95,7 +105,8 @@ int main(int argc, char** argv) {
             for (const Sample& sample : inputs) {
                 const std::string name =
                     std::string(codec.name) + "-" + std::string(sample.name) + ".cpz";
-                cpress::write_file(directory / name, cpress::compress(sample.data, codec));
+                cpress::write_file(directory / name,
+                                   cpress::compress(sample.data, seed_codec(codec)));
                 ++written;
             }
         }

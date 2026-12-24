@@ -515,7 +515,11 @@ std::uint64_t Dictionary::forward(ByteSource& input, ByteSink& stream,
     write_layout(choice_->layout, head);
     write_words(choice_->words, head);
     stream.write(head);
+    return forward_text(input, stream, block_bytes);
+}
 
+std::uint64_t Dictionary::forward_text(ByteSource& input, ByteSink& stream,
+                                       std::size_t block_bytes) const {
     codec::OutputBlocks out(stream, block_bytes);
     LowerCase lower;
     Pieces pieces(input, block_bytes);
@@ -558,11 +562,24 @@ std::uint64_t max_stream_size(std::uint64_t original_size) noexcept {
     return kMostFixedBytes + (kMostPerByte * original_size);
 }
 
-void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
-             std::size_t block_bytes) {
+struct Inverse::Words {
+    Layout layout;
+    std::vector<std::string> words;
+};
+
+Inverse::Inverse() = default;
+Inverse::~Inverse() = default;
+
+void Inverse::expand(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
+                     std::size_t block_bytes) {
     Reader in(transformed, block_bytes);
-    const Layout layout = read_layout(in);
-    const std::vector<std::string> words = read_words(in, layout);
+    if (words_ == nullptr) {
+        Layout layout = read_layout(in);
+        std::vector<std::string> words = read_words(in, layout);
+        words_ = std::make_unique<const Words>(std::move(layout), std::move(words));
+    }
+    const Layout& layout = words_->layout;
+    const std::vector<std::string>& words = words_->words;
 
     codec::OutputBlocks out(output, block_bytes);
     Bytes& block = out.block();
@@ -604,6 +621,11 @@ void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& out
     }
     out.flush();
     if (written != original_size) corrupt("the word stream expands to less than the original size");
+}
+
+void inverse(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
+             std::size_t block_bytes) {
+    Inverse().expand(transformed, original_size, output, block_bytes);
 }
 
 void inverse(ByteView transformed, std::uint64_t original_size, Bytes& output) {

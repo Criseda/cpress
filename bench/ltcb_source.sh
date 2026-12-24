@@ -18,7 +18,7 @@ version=$1
 out=$2
 cd "$(dirname "$0")/.."
 
-sources=(src/*.cpp src/text/*.cpp src/cli/main.cpp)
+sources=(src/*.cpp src/codec/*.cpp src/text/*.cpp src/cli/main.cpp)
 flags=(-std=c++20 -DCPRESS_LTCB_BUILD -Iinclude -Isrc)
 
 # Every project file the build reads: the sources, and the headers -MM
@@ -36,12 +36,12 @@ done
 cat > "$out/BUILD.txt" <<BUILD
 cpress $version, the decompressor for the Large Text Compression Benchmark.
 Source: https://github.com/Criseda/cpress (Apache-2.0). This is the source
-of codec 9, which enwik9's archive uses; the repository has the others.
+of codec 10, which enwik9's archive uses; the repository has the others.
 
 Build, from this folder, with GCC or Clang:
-  g++ -std=c++20 -O2 -DNDEBUG -DCPRESS_LTCB_BUILD -DCPRESS_VERSION="\"$version\"" -Iinclude -Isrc src/*.cpp src/text/*.cpp src/cli/main.cpp -o cpress
+  g++ -std=c++20 -O2 -DNDEBUG -DCPRESS_LTCB_BUILD -DCPRESS_VERSION="\"$version\"" -Iinclude -Isrc src/*.cpp src/codec/*.cpp src/text/*.cpp src/cli/main.cpp -o cpress
 or with MSVC:
-  cl /std:c++20 /O2 /EHsc /DNDEBUG /DCPRESS_LTCB_BUILD /DCPRESS_VERSION="\"$version\"" /Iinclude /Isrc src\\*.cpp src\\text\\*.cpp src\\cli\\main.cpp advapi32.lib /Fe:cpress.exe
+  cl /std:c++20 /O2 /EHsc /DNDEBUG /DCPRESS_LTCB_BUILD /DCPRESS_VERSION="\"$version\"" /Iinclude /Isrc src\\*.cpp src\\codec\\*.cpp src\\text\\*.cpp src\\cli\\main.cpp advapi32.lib /Fe:cpress.exe
 
 Decompress:
   cpress d enwik9.cpz enwik9

@@ -175,7 +175,7 @@ the bias, the expected byte; one lane is the set's rate. The step is
 paq8's `train`. A set never used copies its mixer's *parent*, a set that
 learns beside every set still young.
 
-**`model/expected_match_model.hpp`.** `MatchModel` with four changes:
+**`model/recovering_match_model.hpp`.** `MatchModel` with four changes:
 - a match is looked for by the last 16 bytes first, then by the last 4 (6
   in binary);
 - after a miss the match goes on from the next byte, unless the last 16
@@ -210,12 +210,13 @@ src/codec/block_profile.hpp/.cpp    profile_of()
 src/codec/x86_targets.hpp/.cpp      the x86 step
 src/model/words6_model.hpp          the model
 src/model/lane_mixer.hpp            the first layer's mixers
-src/model/recovering_match_model.hpp  the match model
-src/model/record_length.hpp       finding the record length
-src/model/followers.hpp           what followed the last bytes before
+src/model/recovering_match_model.hpp   the match model
+src/model/record_length.hpp         finding the record length
+src/model/followers.hpp             what followed the last bytes before
 src/text/word_transform.*           the dictionary apart from the text, so
                                     that segments can share one
 tests/                              each part's own
+bench/ltcb_source.sh                the benchmark's build: codecs 0 and 10
 ```
 
 ## Exit criteria

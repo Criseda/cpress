@@ -3,16 +3,18 @@
 // is each family's own: codec/levelled.hpp and itch/itch_codec.hpp.
 #include "codec/bitwise.hpp"
 #include "codec/levelled.hpp"
+#include "codec/segments.hpp"
 #include "cpress/cpress.hpp"
-#include "model/words5_model.hpp"
+#include "model/words6_model.hpp"
 
-// CPRESS_LTCB_BUILD builds codecs 0 and 9 only: the decompressor sent to
-// the Large Text Compression Benchmark, which counts its zipped source.
+// CPRESS_LTCB_BUILD builds codecs 0 and 10 only: the decompressor for the
+// Large Text Compression Benchmark, which counts its zipped source.
 #ifndef CPRESS_LTCB_BUILD
 #include "itch/itch_codec.hpp"
 #include "model/frozen/context_mix.hpp"
 #include "model/frozen/mix6.hpp"
 #include "model/frozen/order0.hpp"
+#include "model/words5_model.hpp"
 #endif
 
 #include <algorithm>
@@ -46,13 +48,19 @@ constexpr std::string_view kWordsName = "words";
 constexpr std::string_view kWordsFlagName = "words2";
 constexpr std::string_view kWordsClassName = "words3";
 constexpr std::string_view kWordsLayerName = "words4";
-#endif
 constexpr std::string_view kWordsRunName = "words5";
+#endif
+constexpr std::string_view kSegmentsName = "words6";
 
-// The codec used when none is named. words5 beats mix9 by 13% on enwik9 in
+// The codec used when none is named: in the benchmark's build, the one it
+// has. words5 beats mix9 by 13% on enwik9 in
 // at most 1,460 MiB, at about twice the time; below about 1 MB of text mix9
 // is smaller, but by few bytes.
+#ifndef CPRESS_LTCB_BUILD
 constexpr std::uint8_t kDefaultCodecId = 9;
+#else
+constexpr std::uint8_t kDefaultCodecId = 10;
+#endif
 
 // New codecs are added here. Ids are part of the file format: never reuse
 // or renumber one once an archive using it could exist.
@@ -127,7 +135,6 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .decode = &codec::words_decode<model::frozen::Words4Model, kWordsLayerName>,
      .encode_stream = &codec::words_encode_stream<model::frozen::Words4Model, kWordsLayerName>,
      .decode_stream = &codec::words_decode_stream<model::frozen::Words4Model, kWordsLayerName>},
-#endif
     // Codec 9: codec 8 with run tables, in a quarter of the memory. Frozen
     // at v1.5: its output is permanent.
     {.id = 9,
@@ -137,6 +144,16 @@ constexpr auto kCodecs = std::to_array<Codec>({
      .decode = &codec::words_decode<model::Words5Model, kWordsRunName>,
      .encode_stream = &codec::words_encode_stream<model::Words5Model, kWordsRunName>,
      .decode_stream = &codec::words_decode_stream<model::Words5Model, kWordsRunName>},
+#endif
+    // Codec 10: codec 9 for any data, with a profile for each part of the
+    // input. Not frozen: its output may still change (docs/stages/stage-13.md).
+    {.id = 10,
+     .name = kSegmentsName,
+     .summary = "words5 for any data: text, x86 code and other binary each its own way",
+     .encode = &codec::segments_encode<model::Words6Model, kSegmentsName>,
+     .decode = &codec::segments_decode<model::Words6Model, kSegmentsName>,
+     .encode_stream = &codec::segments_encode_stream<model::Words6Model, kSegmentsName>,
+     .decode_stream = &codec::segments_decode_stream<model::Words6Model, kSegmentsName>},
 });
 
 // The default is one of them.

@@ -74,7 +74,7 @@ jobs:
           sh -c "$line -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror"
           sh -c "$line"
 
-      - name: Codecs 0 and 9 only, and a text round trip
+      - name: Codecs 0 and 10 only, and a text round trip
         working-directory: ltcb
         run: |
           ./cpress codecs

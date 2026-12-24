@@ -1,4 +1,4 @@
-// RunTable: codec 9's bit histories, as HistoryTable keeps them, except
+// RunTable: the bit histories of codecs 9 and 10, as HistoryTable keeps them, except
 // that a context that has only ever gone one way is kept in a 30-bit run
 // entry instead of a 16-byte slot.
 //
