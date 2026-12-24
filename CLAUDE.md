@@ -10,7 +10,7 @@ without a reason. Code that works but is hard to follow is not done.
 
 Read `docs/style.md` before writing or reviewing any code, and, while a
 stage is open, its brief before implementing anything. Both are binding.
-No stage is open now.
+Stage 13 is open: `docs/stages/stage-13.md`.
 
 | Document | Contents |
 |---|---|
