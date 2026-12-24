@@ -1,6 +1,6 @@
 // cpress-columns: splits a file of ITCH 5.0 messages into columns, one field
 // of one type each, for stage 5's baseline: what a careful engineer does
-// without a model. bench/baselines.sh compresses each column with zstd.
+// without a model. bench/baselines.sh compresses each column.
 //
 //   cpress-columns --count FILE          each type's messages and bytes
 //   cpress-columns --list FILE           the names of FILE's columns

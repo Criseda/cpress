@@ -112,7 +112,8 @@ around a microsecond per byte.
 - **The market-data margin.** Column splitting plus zstd might have got
   most of the gain. Measured in stage 5, it did not: on a whole day of the
   feed cpress is 52% smaller than the columns, and 51% on a second day
-  not used in design.
+  not used in design. Against the columns each compressed by the best of
+  zstd, xz and `mix9`, it is 36% smaller.
 - **Silent non-determinism.** One floating-point operation or one piece of
   undefined behaviour in the model makes archives that only decode on the
   machine that wrote them. The style rules exist largely to prevent this.

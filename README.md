@@ -19,13 +19,13 @@ predicted well. Written from scratch in C++20, with no dependencies.
 |---|---|---|---|
 | `enwik8`, the first 100 MB of English Wikipedia | 100 MB | **17.9 MB** | `xz -9e` 24.7 MB, `zstd -22` 25.3 MB |
 | `enwik9`, the first gigabyte of it | 1,000 MB | **143.1 MB** | mcm 0.83 144.9 MB; with its decompressor, cpress is under drt\|lpaq9m's 144.1 MB |
-| A day of NASDAQ ITCH market data | 8,251 MB | **1,044 MB** | every field a column, each `zstd -19`: 2,160 MB |
+| A day of NASDAQ ITCH market data | 8,251 MB | **1,044 MB** | every field a column, each by the best of zstd, xz and `mix9`: 1,632 MB; each `zstd -19`: 2,160 MB |
 
 The same engine does both. What differs is what the model knows:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/understanding-dark.svg">
-  <img alt="Bytes per ITCH message: cpress itch 3.93; the fair baseline 8.04; cpress mix9 8.12; xz 9.20; zstd 10.15 and 10.21; gzip 12.84." src="docs/figures/understanding-light.svg">
+  <img alt="Bytes per ITCH message: cpress itch 3.93; the strong baseline 6.08; the fair baseline 8.04; cpress mix9 8.12; xz 9.20; zstd 10.15 and 10.21; gzip 12.84." src="docs/figures/understanding-light.svg">
 </picture>
 
 *`mix9` sees the feed as bytes; `itch` sees the orders the bytes describe.
@@ -92,7 +92,7 @@ four times the memory.*
 | `enwik8`, the first 100 MB of English Wikipedia | **17,880,631 bytes**, 1.430 bits a byte (`words4`) | `mix9`: 19,687,838. mcm 0.83: 18,234,412 | [stage 10](docs/write-up.md#stage-10-codec-8-words4) |
 | `enwik9`, the first 1 GB | **143,070,644 bytes**, 1.145 bits a byte (`words4`) | `mix9`: 165,953,692. With the decompressor, 143,193,451, under drt\|lpaq9m's 144,054,338 and faster both ways than its listed times. mcm 0.83: 144,854,575, faster | [stage 10](docs/write-up.md#stage-10-codec-8-words4) |
 | `enwik9` in 1.5 GB | **143,931,048 bytes**, 1.151 bits a byte (`words5`), decompressing in at most 1,460 MiB, at 650 ns a byte compressing and 728 decompressing | With the decompressor, 144,019,861 (`v1.6`; 144,032,220 at `v1.5`), under drt\|lpaq9m's 144,054,338 in less than its 1,542 MB, and faster both ways than its listed times | [stage 11](docs/write-up.md#stage-11-codec-9-words5) |
-| A NASDAQ ITCH day, 8.25 GB, 268,744,780 messages | **3.884 bytes a message** (`itch`) | Every field a column, each `zstd -19`: 8.036. `xz -9`: 9.261 | [stage 5](docs/write-up.md#stage-5-market-data) |
+| A NASDAQ ITCH day, 8.25 GB, 268,744,780 messages | **3.884 bytes a message** (`itch`) | Every field a column, each by the best of `zstd -19`, `xz -9` and `mix9`: 6.074; each `zstd -19`: 8.036. `xz -9`: 9.261 | [stage 5](docs/write-up.md#stage-5-market-data) |
 | Another day, not used in design | **3.843 bytes a message** | The columns: 7.901 | [stage 5](docs/write-up.md#stage-5-market-data) |
 
 The price is speed: `words4` compresses `enwik9` at about 2.0 MB a second

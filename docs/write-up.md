@@ -42,10 +42,12 @@ The project has two results, and the second is the sentence above.
 - **Market data.** A whole day of NASDAQ's TotalView-ITCH feed, the
   record of every order placed, changed and taken off one exchange, is
   8.25 GB in 268,744,780 messages. cpress makes it 3.884 bytes a
-  message. That is 52% smaller than the best a careful engineer gets
-  without a model: every field split into a column of its own and each
-  column compressed with zstd, a widely used general-purpose compressor.
-  On a second day, not looked at while designing, 51%.
+  message. That is 36% smaller than the strongest baseline tried: every
+  field split into a column of its own, and each column compressed by
+  whichever of zstd, xz and cpress's own `mix9` makes it smallest. With
+  zstd alone, a widely used general-purpose compressor, the columns are
+  what a careful engineer gets without a model: `itch` is 52% smaller
+  than that, and 51% on a second day, not looked at while designing.
 
 The two results share an engine. The same coder, the same tables, the
 same mixer, all explained below, turn text and market data into bits.
@@ -55,7 +57,7 @@ messages describe, the same engine makes 3.93.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/understanding-dark.svg">
-  <img alt="Bytes per ITCH message: cpress itch 3.93; the fair baseline 8.04; cpress mix9 8.12; xz 9.20; zstd 10.15 and 10.21; gzip 12.84." src="figures/understanding-light.svg">
+  <img alt="Bytes per ITCH message: cpress itch 3.93; the strong baseline 6.08; the fair baseline 8.04; cpress mix9 8.12; xz 9.20; zstd 10.15 and 10.21; gzip 12.84." src="figures/understanding-light.svg">
 </picture>
 
 *The first 30,000,000 messages of 30 December 2019, the slice every
@@ -502,6 +504,11 @@ compress each with `zstd -19`. That makes 8.04 bytes a message over the
 day. It is a real improvement on `zstd` over the whole file, at 10.28, and
 almost exactly what `mix9` gets by itself.
 
+**The strong baseline** gives the columns every advantage short of a model
+of the feed: each is compressed by `zstd -19`, `xz -9` and `mix9`, the
+smallest is counted, and the stock names that the locate already implies
+are left out. That makes 6.074 bytes a message.
+
 The ITCH codec does something else. It keeps the state the messages
 describe, the book of live orders, and codes each field as its difference
 from what that state says it should be.
@@ -577,15 +584,16 @@ it.
 | Compressor | Bytes | Bytes/message |
 |---|---|---|
 | **cpress `itch`** | **1,043,688,733** | **3.884** |
+| Columns, the best of three each (the strong baseline) | 1,632,396,116 | 6.074 |
 | Columns, `zstd -19` each (the fair baseline) | 2,159,565,702 | 8.036 |
 | `xz -9` | 2,488,804,620 | 9.261 |
 | `zstd --ultra -22` | 2,744,447,907 | 10.212 |
 | `gzip -9` | 3,475,084,776 | 12.931 |
 
-51.7% smaller than the fair baseline. On 30 July 2019, which was not
-looked at while the codec was designed, `itch` makes 3.843 bytes a
-message and is 51.4% smaller than the fair baseline there: the constants
-chosen on one day hold on another.
+36.1% smaller than the strong baseline, and 51.7% smaller than the fair one.
+On 30 July 2019, which was not looked at while the codec was designed, `itch`
+makes 3.843 bytes a message and is 51.4% smaller than the fair baseline there:
+the constants chosen on one day hold on another.
 
 **The cost.** `itch` compresses at 7.4 MB/s, faster than every baseline
 at these settings: 2.2 times the fair baseline's speed, 7 times `xz -9`'s.
@@ -1199,6 +1207,7 @@ The classical design is finished. What the stages measured and left:
 | Context mixing | Many models' predictions combined by a learned mixer: the kind of compressor cpress is | [2](#2-many-guesses-one-answer) |
 | `enwik8`, `enwik9` | The first 100 MB and 1 GB of an English Wikipedia dump, the benchmark's files | [8](#8-where-cpress-sits) |
 | Fair baseline | ITCH fields split into columns, each compressed with `zstd -19` | [5](#5-understanding-the-data) |
+| Strong baseline | The same columns, each by the best of `zstd -19`, `xz -9` and `mix9`, without the stock names the locate implies | [5](#5-understanding-the-data) |
 | Hash | A number computed from a context, used to pick its slot | [2](#2-many-guesses-one-answer) |
 | ITCH | NASDAQ's feed of every order event on its book | [5](#5-understanding-the-data) |
 | Match model | Predicts the byte that followed the last occurrence of the latest bytes | [3](#3-remembering-more-than-a-count) |
@@ -1379,6 +1388,9 @@ messages ([corpus/README.md](../corpus/README.md)). Sizes, whole days:
 | Compressor | Day 1 (bytes) | Bytes/message | Day 2 (bytes) | Bytes/message |
 |---|---|---|---|---|
 | `cpress`, codec `itch` | **1,043,688,733** | **3.884** | **1,084,634,946** | **3.843** |
+| columns, the best of three each (the strong baseline) | 1,632,396,116 | 6.074 | not run | |
+| columns, `mix9` each | 1,767,206,157 | 6.576 | not run | |
+| columns, `xz -9` each | 1,912,552,512 | 7.117 | not run | |
 | columns, `zstd -19` each (the fair baseline) | 2,159,565,702 | 8.036 | 2,229,769,945 | 7.901 |
 | `xz -9` | 2,488,804,620 | 9.261 | 2,583,326,744 | 9.153 |
 | `zstd --ultra -22` | 2,744,447,907 | 10.212 | 2,852,825,202 | 10.108 |
@@ -1395,8 +1407,16 @@ without a model: every field of every message type split into a column,
 each column compressed with `zstd -19` in its best of three encodings (as
 it is, its differences, or its differences as varints), and nothing
 charged for choosing. It is a size and a compression speed, its time being
-`zstd`'s alone; nothing puts the columns back together. `mix9` reads its
-whole input into memory and is measured on the slice below only.
+`zstd`'s alone; nothing puts the columns back together.
+
+The strong baseline takes the smallest of `zstd -19`, `xz -9` and `mix9` on
+each column, and leaves out the stock name of every message but `R` and `K`:
+over the whole day the locate implies all the others. `itch` is **36.1%
+smaller**, and on the slice below 35.3%. It was run with cpress 1.6.0 (issue
+#62) and other work on the machine, so it is a size and not a speed.
+
+`mix9` reads its whole input into memory and is measured on the slice below
+only.
 
 The `itch` rows are `cpress-bench --codec itch --cpu 2` at `58b5b78`;
 later commits change no model code. Windows 11, MSVC 19.51, i9-12900K, one
@@ -1421,6 +1441,9 @@ cut with `cpress-columns --head`, each program alone on a quiet machine:
 | Compressor | Size (bytes) | Bytes/message | Compress MB/s | Decompress MB/s |
 |---|---|---|---|---|
 | `cpress`, codec `itch` | **118,013,377** | **3.934** | **7.39** | **6.48** |
+| columns, the best of three each (the strong baseline) | 182,472,548 | 6.082 | – | – |
+| columns, `mix9` each | 197,596,254 | 6.587 | – | – |
+| columns, `xz -9` each | 212,744,908 | 7.091 | – | – |
 | columns, `zstd -19` each (the fair baseline) | 241,223,312 | 8.041 | 3.36 | – |
 | `cpress`, codec `mix9` | 243,566,729 | 8.119 | 1.42 | 0.98 |
 | `xz -9` | 275,980,244 | 9.199 | 1.01 | 43.51 |

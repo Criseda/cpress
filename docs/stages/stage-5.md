@@ -1216,8 +1216,11 @@ is the simpler.
   event. Not explored here; measured after `v1.5`: every context tried
   was worth at most 0.62% of the timestamps' bits, about a third of a
   percent of the archive (the write-up's appendix, stage 5).
-- **`xz` in the fair baseline.** Measured on the slice only. If the
-  write-up wants the strongest column baseline, run it on the day.
+- **`xz` in the fair baseline.** Measured on the slice only at the time.
+  Since run on the day (issue #62): `xz -9` makes the columns
+  1,912,552,512 bytes, `mix9` 1,767,206,157, and the best of the three for
+  each column, without the stock names the locate implies,
+  1,632,396,116. The codec is 36.1% under that.
 - **The encoder's look-ahead,** as in stage 4.
 - **Other days, other years.** The 2026 files in the same listing are
   three to five times the size, compressed; whether four counters and

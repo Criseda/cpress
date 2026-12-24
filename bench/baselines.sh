@@ -5,12 +5,13 @@
 # need them.
 #
 # Every baseline runs on one core. Each is timed by the wall clock, except
-# the fair baseline, whose time is zstd's own processor time.
+# the columns, whose time is their compressor's own processor time.
 set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: bench/baselines.sh [--build DIR] [--scratch DIR] [--head N] [--jobs N] FILE
+usage: bench/baselines.sh [--build DIR] [--scratch DIR] [--head N] [--jobs N]
+                          [--columns LIST] [--only-columns] FILE
 
 Runs every baseline on FILE, a file of ITCH 5.0 messages, and prints a table:
 
@@ -27,6 +28,9 @@ Runs every baseline on FILE, a file of ITCH 5.0 messages, and prints a table:
         counted once, as columns of each type or as one column across all
         types, whichever is smaller. It is a size and a compression speed:
         nothing puts the columns back together.
+  the strong baseline, if --columns names more than one compressor
+        the same with the best of those compressors for each column, and
+        without the stock names, which a message's locate implies
 
   --build DIR    where cpress and cpress-columns are (default: build)
   --scratch DIR  where to put temporary files (default: a new directory under
@@ -35,11 +39,14 @@ Runs every baseline on FILE, a file of ITCH 5.0 messages, and prints a table:
   --head N       how many messages the text model gets
   --jobs N       run up to N baselines and columns at once, each still on one
                  core (default 1; more than 1 needs bash 4.3 or later)
+  --columns LIST what compresses the columns, with commas between: zstd (-19),
+                 xz (-9) and mix9 (cpress's text model); default zstd
+  --only-columns leave out the whole-file compressors and the text model
 
 What it costs. The scratch directory needs about half the size of FILE: the
 largest thing in it is gzip's output, and then the first N messages beside
-their archive. The columns never touch the disk: each is piped from
-cpress-columns into zstd, at the cost of a pass over FILE for each column.
+their archive. A column is written there while it is compressed, at the cost
+of a pass over FILE for each; the largest is a fifth of FILE's size.
 On the first 30,000,000 messages of the brief's day, 951 MB, it took 2 hours
 16 minutes of one core; for the whole day, 8.25 GB, expect about sixteen.
 
@@ -52,6 +59,9 @@ the machine's caches and memory, so the wall-clock speeds of the
 whole-file compressors are lower than each would be alone. The fair
 baseline's speed is processor time, which sharing changes less.
 
+mix9 holds the column in memory beside a model of about 1 GB: on a whole day
+a job can need 4.3 GB, so choose --jobs to fit.
+
 The row for cpress's own codec comes from cpress-bench --codec itch FILE.
 EOF
 }
@@ -60,6 +70,8 @@ build=build
 scratch=
 head=30000000
 jobs=1
+compressors=zstd
+whole_files=yes
 file=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,6 +79,8 @@ while [ $# -gt 0 ]; do
         --scratch) scratch=${2:?--scratch needs a directory}; shift 2 ;;
         --head) head=${2:?--head needs a count}; shift 2 ;;
         --jobs) jobs=${2:?--jobs needs a count}; shift 2 ;;
+        --columns) compressors=${2:?--columns needs a list}; shift 2 ;;
+        --only-columns) whole_files=no; shift ;;
         -h | --help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *) file=$1; shift ;;
@@ -79,6 +93,13 @@ fi
 case "$jobs" in
     '' | *[!0-9]* | 0) echo "baselines.sh: --jobs needs a whole number above 0" >&2; exit 2 ;;
 esac
+compressors=${compressors//,/ }
+for compressor in $compressors; do
+    case "$compressor" in
+        zstd | xz | mix9) ;;
+        *) echo "baselines.sh: --columns takes zstd, xz and mix9, not '$compressor'" >&2; exit 2 ;;
+    esac
+done
 # wait -n, which the pool below waits with, came in bash 4.3.
 if [ "$jobs" -gt 1 ] &&
     { [ "${BASH_VERSINFO[0]}" -lt 4 ] ||
@@ -131,7 +152,7 @@ cleanup() {
         stop_tree "$job"
     done
     rm -f "$scratch"/*.packed "$scratch"/*.seconds "$scratch"/*.row "$scratch"/*.column \
-        "$scratch/head" "$scratch/head.cpz" "$scratch/head.out"
+        "$scratch"/*.in "$scratch/head" "$scratch/head.cpz" "$scratch/head.out"
     if [ "$keep_scratch" = no ]; then rm -rf "$scratch"; fi
 }
 trap cleanup EXIT
@@ -238,57 +259,85 @@ text_model() {
     rm -f "$scratch/head" "$scratch/head.cpz" "$scratch/head.out"
 }
 
-# One column of the fair baseline, as a job: a line of its name, its size
-# under zstd -19, and the processor seconds zstd spent, user and system, in
-# NAME.column. Only zstd is timed: the splitter's time is not the
-# baseline's, as a real tool would split once, and wc's is not either. The
-# times go to a file of their own, and the commands' standard error to the
-# script's, so that nothing they print is read as a size or a time.
+# compress_column COMPRESSOR INPUT OUTPUT. zstd and xz read the column from
+# standard input, so that they are not told its size: zstd's output would
+# differ by a few bytes.
+compress_column() {
+    case "$1" in
+        zstd) zstd -19 -T1 -c < "$2" > "$3" ;;
+        xz) xz -9 -T1 -c < "$2" > "$3" ;;
+        mix9) "$cpress" c --force --codec mix9 "$2" "$3" > /dev/null ;;
+    esac
+}
+
+# One column, as a job: for each compressor a line of the column's name, the
+# compressor, the size, and the processor seconds it spent, user and system,
+# in NAME.column. Only the compressor is timed: the splitter's time is not
+# the baseline's, as a real tool would split once. The times go to a file of
+# their own, and the commands' standard error to the script's, so that
+# nothing they print is read as a time.
 one_column() {
-    local name=$1 size TIMEFORMAT='%3U %3S'
-    if ! size=$("$columns" --column "$name" "$file" |
-        { time zstd -19 -T1 -c 2>&3; } 3>&2 2> "$scratch/$name.seconds" | wc -c); then
-        echo "baselines.sh: column $name failed" >&2
-        exit 1
-    fi
-    echo "$name" "$size" "$(< "$scratch/$name.seconds")" |
-        awk '{ printf "%s %d %.3f\n", $1, $2, $3 + $4 }' > "$scratch/$name.column"
-    rm -f "$scratch/$name.seconds"
+    local name=$1 compressor TIMEFORMAT='%3U %3S'
+    local column="$scratch/$name"
+    "$columns" --column "$name" "$file" > "$column.in"
+    for compressor in $compressors; do
+        { time compress_column "$compressor" "$column.in" "$column.packed" 2>&3; } \
+            3>&2 2> "$column.seconds" || {
+            echo "baselines.sh: column $name failed under $compressor" >&2
+            exit 1
+        }
+        echo "$name" "$compressor" "$(size_of "$column.packed")" "$(< "$column.seconds")" |
+            awk '{ printf "%s %s %d %.3f\n", $1, $2, $3, $4 + $5 }'
+    done > "$column.column"
+    rm -f "$column.in" "$column.packed" "$column.seconds"
 }
 
 # The longest first, so that with a few jobs the short ones fill in beside
 # them.
-start whole_file 3 "zstd --ultra -22" zstd --ultra -22 -T1
-start whole_file 4 "xz -9" xz -9 -T1
-start whole_file 2 "zstd -19" zstd -19 -T1
-start whole_file 1 "gzip -9" gzip -9
-start text_model
+if [ "$whole_files" = yes ]; then
+    start whole_file 3 "zstd --ultra -22" zstd --ultra -22 -T1
+    start whole_file 4 "xz -9" xz -9 -T1
+    start whole_file 2 "zstd -19" zstd -19 -T1
+    start whole_file 1 "gzip -9" gzip -9
+    start text_model
+fi
 column_names=$("$columns" --list "$file")
 for name in $column_names; do
     start one_column "$name"
 done
 finish
 
-for number in 1 2 3 4 5; do
-    cat "$scratch/$number.row"
-    rm -f "$scratch/$number.row"
-done
+if [ "$whole_files" = yes ]; then
+    for number in 1 2 3 4 5; do
+        cat "$scratch/$number.row"
+        rm -f "$scratch/$number.row"
+    done
+fi
 : > "$scratch/columns.txt"
 for name in $column_names; do
     cat "$scratch/$name.column" >> "$scratch/columns.txt"
     rm -f "$scratch/$name.column"
 done
 
-# The smallest encoding of each column; then each of the fields that every
-# type starts with once, as its columns by type or as its one column across
-# all types, whichever is smaller. Prints the total and its seconds.
-fair=$(awk '
+# total_of COMPRESSOR, or total_of best: the columns' total and its seconds.
+# Each column counts in its smallest encoding; then each of the fields that
+# every type starts with counts once, as its columns by type or as its one
+# column across all types, whichever is smaller.
+#
+# With best, a column also has its smallest compressor, and the stock names
+# are left out: a message's locate names its stock, as the stock's directory
+# message (R) said at the start of the day. R's own names stay, and so do
+# K's, which can come before it.
+total_of() {
+    awk -v wanted="$1" '
+    wanted != "best" && $2 != wanted { next }
+    wanted == "best" && $1 ~ /^[^RK]\.stock\./ { next }
     {
         key = $1
         if (key != "type.raw") sub(/\.[a-z]+$/, "", key)  # drops the encoding
-        if (!(key in best) || $2 < best[key]) {
-            best[key] = $2
-            seconds[key] = $3
+        if (!(key in best) || $3 < best[key]) {
+            best[key] = $3
+            seconds[key] = $4
         }
     }
     END {
@@ -320,5 +369,22 @@ fair=$(awk '
             }
         }
         printf "%d %.3f\n", total, total_seconds
-    }' "$scratch/columns.txt")
-row "columns, zstd -19 each (fair)" "${fair% *}" "${fair#* }" 0 "$bytes" "$messages"
+    }' "$scratch/columns.txt"
+}
+
+# column_row NAME WANTED: the row of total_of WANTED.
+column_row() {
+    local total
+    total=$(total_of "$2")
+    row "$1" "${total% *}" "${total#* }" 0 "$bytes" "$messages"
+}
+for compressor in $compressors; do
+    case "$compressor" in
+        zstd) column_row "columns, zstd -19 each (fair)" zstd ;;
+        xz) column_row "columns, xz -9 each" xz ;;
+        mix9) column_row "columns, cpress mix9 each" mix9 ;;
+    esac
+done
+if [ "${compressors#* }" != "$compressors" ]; then
+    column_row "columns, best of each (strong)" best
+fi
