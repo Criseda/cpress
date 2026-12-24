@@ -25,6 +25,8 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,6 +118,40 @@ public:
 private:
     cpress::ByteView left_;
 };
+
+// An output with no memory left, as a vector is that cannot grow.
+class ExhaustedSink final : public ByteSink {
+public:
+    void write(cpress::ByteView /*bytes*/) override {
+        throw std::bad_alloc();
+    }
+};
+
+// Running out of memory while decoding is an Error, for every codec: the
+// archive decides how much its output needs, so a caller who catches Error
+// must not be ended by a std::bad_alloc.
+void test_out_of_memory_is_an_error() {
+    const cpress::Bytes data = sample_text(3'000);
+    for (const cpress::Codec& codec : cpress::codecs()) {
+        const cpress::Bytes archive = cpress::compress(data, codec);
+        ExhaustedSink sink;
+        CHECK(throws_error([&] { cpress::decompress(archive, sink); }));
+    }
+}
+
+// So is an archive said to be larger than any vector can be: codecs that
+// cannot stream read it whole, which must not end in a std::length_error.
+void test_impossible_archive_size_is_an_error() {
+    const cpress::Bytes data = sample_text(3'000);
+    for (const cpress::Codec& codec : cpress::codecs()) {
+        const cpress::Bytes archive = cpress::compress(data, codec);
+        codec::SpanSource source(archive);
+        cpress::Bytes output;
+        codec::VectorSink sink(output);
+        CHECK(throws_error(
+            [&] { cpress::decompress(source, std::numeric_limits<std::size_t>::max(), sink); }));
+    }
+}
 
 // Block edges are nowhere in what the driver writes: with the smallest
 // blocks and short reads, the payload equals the one-block payload and
@@ -458,6 +494,8 @@ void run_stream_tests() {
     try {
         test_crc32_in_pieces();
         test_files_and_buffers_agree();
+        test_out_of_memory_is_an_error();
+        test_impossible_archive_size_is_an_error();
         test_block_edges_change_nothing();
         test_bitwise_block_edges_change_nothing();
         test_changed_input_is_refused();

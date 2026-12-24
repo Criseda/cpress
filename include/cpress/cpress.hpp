@@ -25,12 +25,13 @@
 //   3   mix9    level 10-23, coded bits; 4.3-980.4 MiB        v0.3
 //   4   itch    level 10-23, coded bits of ITCH 5.0 messages  v0.5
 //               without length prefix, or stray bytes
-//               (docs/stages/stage-5.md); 12.3-364 MiB
+//               (docs/stages/stage-5.md); 12.3-376 MiB
 //   5   words   level 10-25, the word stream's size (8        v1.1
 //               bytes), the stream as coded bits.
 //               The stream is the input with frequent words
 //               replaced by codes (src/text/word_transform.hpp)
-//               and must expand to the original size;
+//               and must expand to the original size, n;
+//               its size is at most 3n + 135;
 //               4.3-4,228.4 MiB
 //   6   words2  as words, but a byte may be coded as          v1.2
 //               one flag, "it is the match's guess";
@@ -111,8 +112,8 @@ Header read_header(ByteView archive);
 // Returns a complete archive (header + payload) for `input`.
 Bytes compress(ByteView input, const Codec& codec = default_codec());
 
-// Returns the original data. Throws Error if the archive is malformed or
-// the decoded data fails the size or checksum check.
+// Returns the original data. Throws Error if the archive is malformed, the
+// decoded data fails the size or checksum check, or memory runs out.
 Bytes decompress(ByteView archive);
 
 // ---------------------------------------------------------------- checksum

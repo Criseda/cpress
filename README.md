@@ -191,7 +191,7 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   `mix6` 190 KiB to 640 MiB.
 - **`itch`** reads and writes a block at a time, so the file can be larger
   than memory, and decompression reads the archive a block at a time too:
-  its model, 12.3 MiB to 364 MiB, is nearly all the memory it needs. Any
+  its model, 12.3 MiB to 376 MiB, is nearly all the memory it needs. Any
   file round-trips through it, but only ITCH 5.0
   messages, each preceded by its 2-byte length as in Nasdaq's day files,
   compress well.
@@ -298,7 +298,7 @@ what the orders seen so far predict ([docs/stages/stage-5.md](docs/stages/stage-
 A message can cost fewer bits than it has bytes, so the header's original
 size may be up to 33,792 times the payload's size. The level is the base-2
 logarithm of the number of orders the model can hold at once: 12.3 MiB of
-model at level 10, 364 MiB at 23, the smallest level whose table has an
+model at level 10, 376 MiB at 23, the smallest level whose table has an
 entry for every 8 bytes of input.
 
 `words` codes a word stream, not the input. The stream is a header naming
@@ -310,7 +310,9 @@ escape before any byte that would be read as a code or a flag
 is coded as `mix9` codes bytes, with an order-7 table too and levels up to
 25: 4.3 MiB of model at level 10, 4,228.4 MiB at 25. The decoder checks
 every field of the stream as it reads it, and the stream must expand to
-exactly the header's original size.
+exactly the header's original size. No input of `n` bytes has a stream of
+more than 3`n` + 135 bytes, so the decoder refuses a larger one before it
+decodes any of it.
 
 `words2` codes the same stream with the same model and shortcuts
 ([docs/stages/stage-8.md](docs/stages/stage-8.md)). While a long match runs,

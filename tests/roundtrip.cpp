@@ -363,12 +363,11 @@ cpress::Bytes bitwise_payload_at(const cpress::Bytes& data, int level) {
     return payload;
 }
 
-// For codecs 5 and 6, which code the word stream: the level, the stream's
-// size in the 8 bytes cpress.hpp gives it, then the stream as the bitwise
-// driver codes it.
+// For codecs 5 to 9, which code a word stream: the level, the stream's size
+// in the 8 bytes cpress.hpp gives it, then `stream` as the bitwise driver
+// codes it, whether or not the word transform could have written it.
 template <model::Predictor Model>
-cpress::Bytes words_payload_at(const cpress::Bytes& data, int level) {
-    const cpress::Bytes stream = text::forward(data);
+cpress::Bytes stream_payload_at(const cpress::Bytes& stream, int level) {
     cpress::Bytes payload{static_cast<std::uint8_t>(level)};
     for (int byte = 0; byte < 8; ++byte) {
         payload.push_back(static_cast<std::uint8_t>(stream.size() >> (8 * byte)));
@@ -376,6 +375,12 @@ cpress::Bytes words_payload_at(const cpress::Bytes& data, int level) {
     Model predictor(level);
     codec::encode_bitwise(predictor, stream, payload);
     return payload;
+}
+
+// The same, for the word stream of `data`.
+template <model::Predictor Model>
+cpress::Bytes words_payload_at(const cpress::Bytes& data, int level) {
+    return stream_payload_at<Model>(text::forward(data), level);
 }
 
 // For codec 4.
@@ -428,6 +433,42 @@ void test_decodes_any_level(std::string_view codec_name, PayloadAtLevel payload_
         CHECK(!throws_error([&] { codec->decode(payload, data.size(), decoded); }));
         CHECK(decoded == data);
     }
+}
+
+// A well-formed word stream that stands for no bytes at all: a layout of two
+// code bytes, so eight three-byte codes, a dictionary of eight words of
+// `letters` letters, and no text.
+cpress::Bytes dictionary_of_nothing(std::size_t letters) {
+    constexpr std::size_t kWords = 8;
+    cpress::Bytes stream{1, 0x80, 0x81, 1, 2, 3, 0, 0};
+    for (std::size_t i = 0; i < kWords; ++i) {
+        stream.insert(stream.end(), letters, 'a');
+        stream.push_back('\n');
+    }
+    stream.push_back('\n');
+    return stream;
+}
+
+// A dictionary costs time and memory to decode and gives no output, so its
+// size is held to the original size, which a caller can see: before that, 56
+// KB claiming 0 bytes took 46 s to decode, and was accepted.
+template <typename Model>
+void test_dictionary_is_held_to_the_original_size(std::string_view codec_name) {
+    const cpress::Codec* codec = cpress::find_codec(codec_name);
+    CHECK(codec != nullptr);
+    if (codec == nullptr) return;
+
+    const auto refuses = [&](const cpress::Bytes& stream) {
+        const cpress::Bytes payload = stream_payload_at<Model>(stream, Model::kMinLevel);
+        cpress::Bytes output;
+        return throws_error([&] { codec->decode(payload, 0, output); });
+    };
+    const cpress::Bytes small = dictionary_of_nothing(text::kMinWordLetters);
+    const cpress::Bytes large = dictionary_of_nothing(text::kMaxWordLetters);
+    CHECK(small.size() <= text::max_stream_size(0));
+    CHECK(large.size() > text::max_stream_size(0));
+    CHECK(!refuses(small));
+    CHECK(refuses(large));
 }
 
 // The offsets at which the framed messages of `stream` start: the places
@@ -820,6 +861,11 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_decodes_any_level<model::frozen::Mix9Model>("mix9",
                                                      &bitwise_payload_at<model::frozen::Mix9Model>);
     test_decodes_any_level<itch::MessageModel>("itch", &message_payload_at);
+    test_dictionary_is_held_to_the_original_size<model::frozen::WordsModel>("words");
+    test_dictionary_is_held_to_the_original_size<model::frozen::Words2Model>("words2");
+    test_dictionary_is_held_to_the_original_size<model::frozen::Words3Model>("words3");
+    test_dictionary_is_held_to_the_original_size<model::frozen::Words4Model>("words4");
+    test_dictionary_is_held_to_the_original_size<model::Words5Model>("words5");
     test_itch_mixed_input();
     test_mutations();
     test_determinism(inputs);

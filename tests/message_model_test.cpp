@@ -207,10 +207,10 @@ void test_levels_and_memory() {
         std::uint64_t order_table;
         std::uint64_t history_tables;
     };
-    constexpr std::array<Row, 4> kRows{{{10, 32'768, 98'304},
-                                        {16, 2'097'152, 6'291'456},
-                                        {20, 33'554'432, 100'663'296},
-                                        {23, 268'435'456, 100'663'296}}};
+    constexpr std::array<Row, 4> kRows{{{10, 164'352, 98'304},
+                                        {16, 10'520'704, 6'291'456},
+                                        {20, 42'502'272, 100'663'296},
+                                        {23, 281'297'920, 100'663'296}}};
     constexpr std::uint64_t kStateMaps =
         itch::FieldCoder::kInputs * model::ProbabilityMap::memory_bytes(model::kStateCount);
     constexpr std::uint64_t kMixer =

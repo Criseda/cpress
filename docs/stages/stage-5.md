@@ -609,6 +609,19 @@ place, or no order with the limit. The encoder needs both, and called
 a second time to the same entry, up to `kMaxWalk` steps through a table
 too large for the cache. The decoder still calls `at`, once.
 
+*Amended after a security review:* a stock's list is a chain of blocks of
+up to 29 entry indices, not a list linked through the entries. Each step
+of the old walk was a cache miss, and a crafted archive could ask for
+4,095 of them in every message: 1,330 bytes took 93 s to decode to 15 MB,
+where a message near the front of its list costs about a microsecond. A
+walk now passes over a block at a step, and the same archive takes 0.9 s.
+Two neighbouring blocks that fit in one are merged, so removing orders
+cannot thin the blocks out: at most 1 + 2n / 30 hold n orders, which
+bounds both the walk and the fixed pool the blocks come from. An entry
+holds its block in place of two links and is 24 bytes, a bucket 192.
+Places mean what they did, so every archive is unchanged. The cost is up
+to 12.3 MiB of memory (section 7).
+
 ## 5. Message model
 
 `MessageModel` owns the `FieldCoder` and the `Market`, and codes one
@@ -796,10 +809,10 @@ two, three and four bytes of the input. After an escape the last type is
 
 | Level | Order table | History tables | Fixed | Total |
 |---|---|---|---|---|
-| 10 | 32,768 | 98,304 | about 12 MiB | 12.3 MiB |
-| 16 | 2,097,152 | 6,291,456 | | 20.2 MiB |
-| 20 | 33,554,432 | 100,663,296 | | 140 MiB |
-| 23 | 268,435,456 | 100,663,296 | | 364 MiB |
+| 10 | 164,352 | 98,304 | about 12 MiB | 12.3 MiB |
+| 16 | 10,520,704 | 6,291,456 | | 28.1 MiB |
+| 20 | 42,502,272 | 100,663,296 | | 149 MiB |
+| 23 | 281,297,920 | 100,663,296 | | 376 MiB |
 
   The fixed part is the APM (6.9 MiB at 429 symbols), the 65,536 stocks
   (72 bytes each), the order table's list heads and counts (8 bytes a
@@ -830,7 +843,8 @@ two, three and four bytes of the input. After an escape the last type is
   in a `constexpr` function, `static_assert` the ceiling that follows
   from it, and say in a comment which message sets it.
 - **Work per message** is bounded whatever the archive holds: a scan of
-  at most 65,536 stocks and a walk of at most `kMaxWalk` orders.
+  at most 65,536 stocks and a walk past at most `kMaxWalk` orders, a block
+  of them at a step (section 4, amended).
   State the bound where each loop is.
 - `std::bad_alloc` from constructing the model becomes `cpress::Error`,
   as for codecs 2 and 3. Share `make_levelled_model`.

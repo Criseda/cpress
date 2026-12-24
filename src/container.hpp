@@ -1,12 +1,16 @@
-// The archive header as bytes, shared by the whole-buffer and the streaming
-// container code. Not part of the public API.
+// The archive header as bytes, and running a decoder: shared by the
+// whole-buffer and the streaming container code. Not part of the public API.
 #pragma once
 
 #include "cpress/cpress.hpp"
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <new>
+#include <stdexcept>
+#include <utility>
 
 namespace cpress::detail {
 
@@ -30,5 +34,19 @@ static_assert(kCrcOffset + kCrcBytes == kHeaderSize);
 
 // The codec an archive's header names. Throws Error if there is none.
 [[nodiscard]] const Codec& codec_of(const Header& header);
+
+// Runs `decode`. What it allocates follows from the archive, so running out
+// of memory, or needing more than a container can hold, is reported as an
+// Error (docs/style.md, Errors).
+template <std::invocable Decode>
+void decode_within_memory(Decode&& decode) {
+    try {
+        std::forward<Decode>(decode)();
+    } catch (const std::bad_alloc&) {
+        throw Error("not enough memory to decompress the archive");
+    } catch (const std::length_error&) {
+        throw Error("archive is too large for this platform");
+    }
+}
 
 }  // namespace cpress::detail

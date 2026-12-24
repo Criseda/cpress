@@ -285,7 +285,8 @@ public:
     // `message` is the whole message, type in its first byte; read when
     // encoding, filled when decoding. Returns false if the decoded message
     // cannot have come from an encoder. Work per message is bounded: one
-    // scan of at most kLocates stocks, one walk of at most max_walk orders.
+    // scan of at most kLocates stocks, one walk past at most max_walk orders,
+    // a block of them at a step.
     template <codec::TwoWayCoder C>
     [[nodiscard]] bool code_message(C& coder, std::span<std::uint8_t> message) noexcept {
         const std::uint32_t type = message[0];
@@ -543,7 +544,7 @@ private:
 
         if (place < limit) {
             if (C::kDecoding) {
-                // A walk of `place` steps, under max_walk.
+                // A walk past `place` orders, under max_walk.
                 found.order = &market_.orders.at(locate, found.order_place);
                 store_big_endian(bytes, found.order->reference);
             } else {

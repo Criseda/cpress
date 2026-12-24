@@ -210,9 +210,11 @@ void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& outpu
     const std::uint64_t payload_size = archive_size - kHeaderSize;
 
     detail::ChecksumSink checked(output);
-    if (codec.decode_stream != nullptr) {
-        codec.decode_stream(archive, payload_size, header.original_size, checked);
-    } else {
+    detail::decode_within_memory([&] {
+        if (codec.decode_stream != nullptr) {
+            codec.decode_stream(archive, payload_size, header.original_size, checked);
+            return;
+        }
         if (header.original_size > std::numeric_limits<std::size_t>::max() ||
             payload_size > std::numeric_limits<std::size_t>::max()) {
             throw Error("archive is too large for this platform");
@@ -224,7 +226,7 @@ void decompress(ByteSource& archive, std::uint64_t archive_size, ByteSink& outpu
         Bytes data;
         codec.decode(payload, header.original_size, data);
         checked.write(data);
-    }
+    });
     if (checked.bytes() != header.original_size) {
         throw Error("corrupt archive: decoded size does not match the header");
     }

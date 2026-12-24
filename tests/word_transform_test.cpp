@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <new>
 #include <span>
 #include <string>
@@ -102,6 +103,40 @@ void test_original_size() {
     CHECK(output.size() <= text.size() - 1);
     output.clear();
     CHECK(throws_error([&] { text::inverse(stream, text.size() + 1, output); }));
+}
+
+// No input's stream is larger than max_stream_size() says, or decoders would
+// refuse real archives. These come nearest: nothing at all, bytes that are
+// all escaped, and the shortest words, each seen just often enough.
+void test_stream_size_limit() {
+    const auto within_limit = [](const cpress::Bytes& input) {
+        return text::forward(input).size() <= text::max_stream_size(input.size());
+    };
+    CHECK(within_limit({}));
+    CHECK(within_limit(bytes_of("a")));
+    CHECK(within_limit(wordy_text()));
+
+    // Every byte of 128 or more as often as every other, and every control
+    // byte: most are code bytes or flags.
+    cpress::Bytes escaped;
+    for (int round = 0; round < 64; ++round) {
+        for (int byte = 0; byte < 32; ++byte) escaped.push_back(static_cast<std::uint8_t>(byte));
+        for (int byte = 128; byte < 256; ++byte) escaped.push_back(static_cast<std::uint8_t>(byte));
+    }
+    CHECK(within_limit(escaped));
+
+    std::string pairs;
+    for (std::uint64_t count = 0; count < text::kMinCount; ++count) {
+        for (char first = 'a'; first <= 'z'; ++first) {
+            for (char second = 'a'; second <= 'z'; ++second) pairs += {first, second, '\x01'};
+        }
+    }
+    CHECK(within_limit(bytes_of(pairs)));
+
+    // An original size is any 64-bit number: the limit stops, not wraps.
+    constexpr std::uint64_t kLargest = std::numeric_limits<std::uint64_t>::max();
+    CHECK(text::max_stream_size(kLargest) == kLargest);
+    CHECK(text::max_stream_size(kLargest / 3) == kLargest);
 }
 
 // A stream with one field broken, each of which inverse() must refuse.
@@ -199,6 +234,7 @@ void run_word_transform_tests() {
     test_codes_words();
     test_truncation();
     test_original_size();
+    test_stream_size_limit();
     test_malformed_layouts();
     test_mutations();
     test_out_of_memory_is_an_error();
