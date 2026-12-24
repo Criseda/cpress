@@ -70,8 +70,9 @@ xz and a POSIX shell (WSL or Git Bash on Windows). Check two things first:
 - **Disk.** About half the file's size in the scratch directory (`--scratch`,
   by default under `$TMPDIR`): the largest compressed copy, and then the
   first 30,000,000 messages beside their archive. For the day file that is
-  about 4 GB, on top of the 8.25 GB file itself. The columns are never
-  written: each is piped from `cpress-columns` straight into zstd.
+  about 4 GB, on top of the 8.25 GB file itself. A column is written there
+  while it is compressed, one a job; the largest is a fifth of the file's
+  size.
 - **Time.** On the first 30,000,000 messages it took 2 hours 16 minutes
   of one core: the compressors of the whole file, `mix9`, and a pass over
   the file for each of its 320 columns. Expect about sixteen hours for the
@@ -87,6 +88,18 @@ the jobs share the caches and memory, so take speeds from a run with
 `--jobs 1`, on a slice: the README's are from the first 30,000,000
 messages. A baseline's size does not change with cpress's code, so it is
 measured once per file and tool version, not once per commit.
+
+The strong baseline puts each column through three compressors and counts
+the best:
+
+```
+bench/baselines.sh --build build --only-columns --columns zstd,xz,mix9 --jobs 6 \
+    --scratch DIR corpus/12302019.NASDAQ_ITCH50
+```
+
+On the day file it took four hours with five jobs. Its sizes are what it is
+for: they do not depend on what else the machine is doing. `mix9` takes up
+to 4.3 GB a job there, so choose `--jobs` to fit in memory.
 
 ## The text baselines
 
