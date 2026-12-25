@@ -23,7 +23,7 @@ namespace {
 using cpress::ByteView;
 
 // Archives claiming more original bytes than this are skipped, as are word
-// streams of codecs 5 to 9 claimed larger. Large claims are slow under the
+// streams of codecs 5 to 10 claimed larger. Large claims are slow under the
 // sanitizers and prove nothing more; tests/roundtrip.cpp tests the limits.
 constexpr std::uint64_t kMaxClaimedBytes = std::uint64_t{64} * 1024;
 
@@ -32,16 +32,16 @@ constexpr std::uint64_t kMaxClaimedBytes = std::uint64_t{64} * 1024;
 // tests/roundtrip.cpp tests the level check itself.
 constexpr int kMaxFuzzedLevel = 12;
 
-// From cpress.hpp: codecs 2 to 9 start their payload with the level, and
-// codecs 5 to 9 follow it with the word stream's size, 8 bytes,
+// From cpress.hpp: codecs 2 to 10 start their payload with the level, and
+// codecs 5 to 10 follow it with their stream's size, 8 bytes,
 // little-endian.
 constexpr std::uint8_t kFirstLevelledCodec = 2;
 constexpr std::uint8_t kFirstWordsCodec = 5;
-constexpr std::uint8_t kLastWordsCodec = 9;
+constexpr std::uint8_t kLastWordsCodec = 10;
 constexpr std::size_t kStreamSizeOffset = 1;
 constexpr std::size_t kStreamSizeBytes = 8;
 
-// The word stream's size that `payload`, of codecs 5 to 9, claims; none if
+// The stream's size that `payload`, of codecs 5 to 10, claims; none if
 // the payload ends first.
 std::optional<std::uint64_t> claimed_stream_size(ByteView payload) {
     if (payload.size() < kStreamSizeOffset + kStreamSizeBytes) return std::nullopt;

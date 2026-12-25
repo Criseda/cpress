@@ -64,6 +64,8 @@ set(CPRESS_CORE_SOURCES
     src/io.cpp
     src/stream.cpp
     src/table_memory.cpp
+    src/codec/block_profile.cpp
+    src/codec/x86_targets.cpp
     src/itch/itch_codec.cpp
     src/text/word_transform.cpp)
 add_library(cpress_core STATIC ${CPRESS_CORE_SOURCES})
@@ -100,17 +102,20 @@ enable_testing()
 add_executable(cpress-tests
     tests/main.cpp
     tests/apm_test.cpp
+    tests/block_profile_test.cpp
     tests/byte_classes_test.cpp
     tests/coder_test.cpp
     tests/context_table_test.cpp
     tests/counter_test.cpp
     tests/field_coder_test.cpp
     tests/flag_model_test.cpp
+    tests/followers_test.cpp
     tests/golden_test.cpp
     tests/history_table_test.cpp
     tests/little_endian_test.cpp
     tests/itch_sample.cpp
     tests/itch_schema_test.cpp
+    tests/lane_mixer_test.cpp
     tests/logistic_test.cpp
     tests/match_model_test.cpp
     tests/message_file_test.cpp
@@ -121,15 +126,21 @@ add_executable(cpress-tests
     tests/order0_test.cpp
     tests/order_table_test.cpp
     tests/probability_map_test.cpp
+    tests/record_length_test.cpp
+    tests/record_position_test.cpp
+    tests/recovering_match_model_test.cpp
     tests/residual_test.cpp
     tests/roundtrip.cpp
     tests/run_table_test.cpp
+    tests/segments_test.cpp
     tests/state_table_test.cpp
     tests/stream_test.cpp
     tests/table_allocator_test.cpp
     tests/word_counts_test.cpp
     tests/word_transform_test.cpp
-    tests/words5_model_test.cpp)
+    tests/words5_model_test.cpp
+    tests/words6_model_test.cpp
+    tests/x86_targets_test.cpp)
 # bench/ for message_file.hpp, the benchmark tools' reader.
 target_include_directories(cpress-tests PRIVATE src bench)
 target_link_libraries(cpress-tests PRIVATE cpress_core cpress_warnings)

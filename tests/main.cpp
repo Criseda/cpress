@@ -31,9 +31,15 @@ int main(int argc, char** argv) {
     run_history_table_tests();
     run_run_table_tests();
     run_match_model_tests();
+    run_recovering_match_model_tests();
+    run_lane_mixer_tests();
+    run_followers_tests();
+    run_record_length_tests();
+    run_record_position_tests();
     run_apm_tests();
     run_context_mix_tests();
     run_words5_model_tests();
+    run_words6_model_tests();
     run_flag_model_tests();
     run_golden_tests();
     run_itch_schema_tests();
@@ -45,6 +51,9 @@ int main(int argc, char** argv) {
     run_message_file_tests();
     run_word_counts_tests();
     run_word_transform_tests();
+    run_block_profile_tests();
+    run_x86_targets_tests();
+    run_segments_tests();
     run_roundtrip_tests(files);
 
     std::cout << g_checks << " checks, " << g_failures << " failed\n";

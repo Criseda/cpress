@@ -2255,6 +2255,54 @@ The word transform alone on the 30 MB slice, ns a byte, before and after:
 counting 6.9 and 6.2 under MSVC, 7.8 and 5.4 under GCC 13.3; writing the
 stream and undoing it are the same within 2.5%.
 
+### Stage 13: any file, codec 10
+
+Not yet frozen: `words6` at `424318a`, 25 December 2026, i9-12900K,
+Windows 11, `cpress-bench --cpu 2`, one program at a time on a quiet
+machine, every round trip checked. On `enwik9` the two codecs took turns,
+two runs each, and the faster is given; the other files ran once. Speeds
+are ns a byte, compressing / decompressing.
+
+| `enwik9` | Bytes | MSVC 19.52 | GCC 13.3, WSL 2 |
+|---|---|---|---|
+| `words5` | 143,931,048 | 668.2 / 755.0 | 630.7 / 730.1 |
+| `words6` | 142,116,313 | 664.1 / 751.1 | 645.2 / 750.1 |
+| Change | −1.3% | −0.6% / −0.5% | +2.3% / +2.7% |
+
+With the zipped decompressor, 116,615 bytes, `words6`'s total is
+142,232,928. Decompressing, it peaks at 1,454 MiB (1,525 MB) as the
+benchmark's build, GCC with `-O2`, and at 1,457 MiB (1,527 MB) under MSVC.
+
+The Silesia corpus, under MSVC, and `words6`'s peak memory:
+
+| File | `words5` | `words6` | Change | `words5` ns | `words6` ns | Peak, MiB |
+|---|---|---|---|---|---|---|
+| `dickens` | 2,108,131 | 2,072,466 | −1.7% | 795 / 864 | 730 / 813 | 267 |
+| `mozilla` | 12,942,870 | 11,532,141 | −10.9% | 1127 / 1238 | 925 / 1039 | 821 |
+| `mr` | 2,172,902 | 2,160,587 | −0.6% | 800 / 866 | 728 / 801 | 265 |
+| `nci` | 1,359,990 | 1,184,521 | −12.9% | 272 / 284 | 268 / 279 | 506 |
+| `ooffice` | 2,229,920 | 1,654,443 | −25.8% | 1464 / 1607 | 1184 / 1327 | 265 |
+| `osdb` | 2,256,705 | 2,150,551 | −4.7% | 989 / 1112 | 863 / 978 | 265 |
+| `reymont` | 953,387 | 904,725 | −5.1% | 904 / 980 | 877 / 946 | 267 |
+| `samba` | 3,101,118 | 2,927,889 | −5.6% | 679 / 738 | 637 / 689 | 352 |
+| `sao` | 4,495,247 | 3,790,237 | −15.7% | 1775 / 1980 | 1387 / 1589 | 265 |
+| `webster` | 5,564,084 | 5,413,801 | −2.7% | 720 / 797 | 706 / 775 | 508 |
+| `x-ray` | 3,716,114 | 3,633,654 | −2.2% | 1448 / 1598 | 1137 / 1257 | 265 |
+| `xml` | 327,807 | 296,004 | −9.7% | 399 / 424 | 345 / 365 | 226 |
+| In all | 41,228,275 | 37,721,019 | −8.5% | | | |
+
+Every file is smaller and faster both ways. `enwik8` is 17,763,674 bytes
+against 18,239,580, at 753 / 857 ns against 792 / 882. `words6` gives an
+input more table than `words5` does, up to the size where both have the
+largest: 830 MiB for `enwik8` against 349.
+
+**Files it was not tuned on.** 525 files of a Windows 11 machine and its
+installed programs, 35 each of 15 kinds, up to 16 MB each and 352 MB in
+all: every one decoded exactly, in 127,735,227 bytes against `words5`'s
+144,475,972 (−11.6%). Every kind is smaller in all, from 2.8% (packed web
+resources) to 28.2% (.NET metadata); programs by 22.6%, source code by
+7.9%. Nine files are larger, by at most 6 bytes.
+
 ## References
 
 1. Matt Mahoney, *Data Compression Explained*, Dell, 2010–2012; last

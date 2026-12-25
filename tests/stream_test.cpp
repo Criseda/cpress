@@ -7,6 +7,7 @@
 #include "scratch_directory.hpp"
 
 #include "codec/bitwise.hpp"
+#include "codec/block_profile.hpp"
 #include "codec/buffer_stream.hpp"
 #include "codec/messages.hpp"
 #include "cpress/cpress.hpp"
@@ -458,8 +459,8 @@ private:
 // a change after the first read makes a good archive of what the last read
 // gave; a change after the second is refused, whether the input grew or
 // only its stream did.
-void test_changed_input_is_refused() {
-    const cpress::Codec* codec = cpress::find_codec(std::string_view{"words4"});
+void test_changed_input_is_refused(std::string_view codec_name) {
+    const cpress::Codec* codec = cpress::find_codec(codec_name);
     CHECK(codec != nullptr);
     if (codec == nullptr) return;
     const cpress::Bytes before = sample_text(3'000);
@@ -488,6 +489,34 @@ void test_changed_input_is_refused() {
     CHECK(throws_error([&] { encode({before, longer, longer}, refused); }));
 }
 
+// Codec 10 writes each text segment's size ahead of it. A change that makes
+// one segment's stream longer and another's as much shorter leaves the total
+// as it was, and is refused all the same.
+void test_change_across_segments_is_refused() {
+    const cpress::Codec* codec = cpress::find_codec(std::string_view{"words6"});
+    CHECK(codec != nullptr);
+    if (codec == nullptr) return;
+    const cpress::Bytes text = sample_text(codec::kProfileBlockBytes);
+    const cpress::Bytes noise = random_bytes(codec::kProfileBlockBytes, 0x5E6);
+    // Text, noise and the text again, with a "tHe", which is no word, in the
+    // first text or the second.
+    const auto input = [&](std::size_t changed_text) {
+        cpress::Bytes bytes = text;
+        bytes.insert(bytes.end(), noise.begin(), noise.end());
+        bytes.insert(bytes.end(), text.begin(), text.end());
+        const std::string_view the = "the ";
+        const auto word = std::ranges::search(
+            std::span(bytes).subspan(changed_text * 2 * codec::kProfileBlockBytes), the);
+        CHECK(!word.empty());
+        word[1] = 'H';
+        return bytes;
+    };
+    ChangingSource source({input(0), input(0), input(1)});
+    cpress::Bytes payload;
+    codec::VectorSink sink(payload);
+    CHECK(throws_error([&] { codec->encode_stream(source, input(0).size(), sink); }));
+}
+
 }  // namespace
 
 void run_stream_tests() {
@@ -498,7 +527,9 @@ void run_stream_tests() {
         test_impossible_archive_size_is_an_error();
         test_block_edges_change_nothing();
         test_bitwise_block_edges_change_nothing();
-        test_changed_input_is_refused();
+        test_changed_input_is_refused("words4");
+        test_changed_input_is_refused("words6");
+        test_change_across_segments_is_refused();
         test_more_than_a_block_through_files();
         test_bad_archive_leaves_nothing();
         test_taken_temporary_names_are_untouched();

@@ -1,6 +1,7 @@
 // Blocks of bytes between a codec and a ByteSource or ByteSink: the
 // streaming block size, filling a buffer from a source, a buffer as a
-// source, a vector as a sink, and output handed on a block at a time.
+// source, part of a source as one, a vector as a sink, and output handed on
+// a block at a time.
 #pragma once
 
 #include "cpress/cpress.hpp"
@@ -56,6 +57,24 @@ public:
 private:
     ByteView all_;
     ByteView left_;  // what has not been given yet
+};
+
+// The next `size` bytes of another source, which must outlive it, or fewer
+// if that one ends.
+class PartSource final : public ByteSource {
+public:
+    PartSource(ByteSource& whole, std::uint64_t size) noexcept : whole_(&whole), left_(size) {}
+
+    std::size_t read(std::span<std::uint8_t> buffer) override {
+        const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), left_));
+        const std::size_t count = wanted == 0 ? 0 : whole_->read(buffer.first(wanted));
+        left_ -= count;
+        return count;
+    }
+
+private:
+    ByteSource* whole_;   // not owned
+    std::uint64_t left_;  // how many of the bytes have not been given yet
 };
 
 // Appends what it is given to a vector, which must outlive it.

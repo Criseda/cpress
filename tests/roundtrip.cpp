@@ -2,6 +2,7 @@
 // rejection of corrupted archives.
 #include "check.hpp"
 #include "itch_sample.hpp"
+#include "words6_at_level.hpp"
 
 #include "codec/bitwise.hpp"
 #include "codec/buffer_stream.hpp"
@@ -15,6 +16,7 @@
 #include "model/frozen/order0.hpp"
 #include "model/predictor.hpp"
 #include "model/words5_model.hpp"
+#include "model/words6_model.hpp"
 #include "text/word_transform.hpp"
 
 #include <algorithm>
@@ -238,6 +240,7 @@ void test_decode_bitwise_limits() {
     static_assert(codec::kMaxExpansionFor<model::frozen::Words4Model> ==
                   codec::kMaxFlaggedExpansion);
     static_assert(codec::kMaxExpansionFor<model::Words5Model> == codec::kMaxFlaggedExpansion);
+    static_assert(codec::kMaxExpansionFor<model::Words6Model> == codec::kMaxFlaggedExpansion);
     const DecodePayload decode_flagged = [](cpress::ByteView coded, std::uint64_t size,
                                             cpress::Bytes& output) {
         model::frozen::Words2Model predictor(model::frozen::Words2Model::kMinLevel);
@@ -388,6 +391,14 @@ cpress::Bytes message_payload_at(const cpress::Bytes& data, int level) {
     cpress::Bytes payload{static_cast<std::uint8_t>(level)};
     const cpress::Bytes coded = message_payload(data, level);
     payload.insert(payload.end(), coded.begin(), coded.end());
+    return payload;
+}
+
+// For codec 10, at its smallest level only.
+cpress::Bytes segments_payload_at(const cpress::Bytes& data, int level) {
+    CHECK(level == model::Words6Model::kMinLevel);
+    cpress::Bytes payload;
+    words6_at_level<model::Words6Model::kMinLevel>().encode(data, payload);
     return payload;
 }
 
@@ -592,6 +603,7 @@ void check_mutations(const cpress::Codec& codec, const cpress::Bytes& data, int 
 // every mutation costs a decode, and the length changes nothing the test
 // proves. Codec 4 gets 1,500, of messages with a few stray bytes, since its
 // smallest model is larger; its 608-byte archive is still hit all over.
+// Codec 10 would choose a level above its smallest, so it is given that.
 void test_mutations() {
     constexpr int kMutations = 10'000;
     constexpr int kMessageMutations = 1'500;
@@ -605,7 +617,10 @@ void test_mutations() {
     messages.insert(messages.end(), {0x00, 0x24, 0x41});
 
     for (const cpress::Codec& codec : cpress::codecs()) {
-        if (codec.encode_stream == nullptr) {
+        if (codec.id == kWords6Id) {
+            constexpr int kLevel = model::Words6Model::kMinLevel;
+            check_mutations(words6_at_level<kLevel>(), messages, kMessageMutations);
+        } else if (codec.encode_stream == nullptr) {
             check_mutations(codec, bytes_of(text), kMutations);
         } else {
             check_mutations(codec, messages, kMessageMutations);
@@ -714,6 +729,16 @@ constexpr ArchiveChecksums kWordsRunChecksums{{
     {"itch messages", 0x6e35912a},
 }};
 
+constexpr ArchiveChecksums kSegmentsChecksums{{
+    {"empty", 0x4cee6315},
+    {"one byte", 0xeb570f40},
+    {"zeros 64 KiB", 0xf9cf6f8a},
+    {"random 1 MiB", 0x7566f06b},
+    {"every byte value", 0xcd4e120d},
+    {"repetitive text", 0x8e105a1b},
+    {"itch messages", 0x30c752fd},
+}};
+
 void check_determinism(std::string_view codec_name, const ArchiveChecksums& checksums,
                        const std::vector<Sample>& inputs) {
     const cpress::Codec* codec = cpress::find_codec(codec_name);
@@ -746,6 +771,7 @@ void test_determinism(const std::vector<Sample>& inputs) {
     check_determinism("words3", kWordsClassChecksums, inputs);
     check_determinism("words4", kWordsLayerChecksums, inputs);
     check_determinism("words5", kWordsRunChecksums, inputs);
+    check_determinism("words6", kSegmentsChecksums, inputs);
 }
 
 // Bytes needed to code `data` with the best possible order-0 model, i.e.
@@ -857,6 +883,7 @@ void run_roundtrip_tests(std::span<const char* const> files) {
     test_level_byte<model::frozen::Words4Model>("words4",
                                                 &words_payload_at<model::frozen::Words4Model>);
     test_level_byte<model::Words5Model>("words5", &words_payload_at<model::Words5Model>);
+    test_level_byte<model::Words6Model>("words6", &segments_payload_at);
     test_decodes_any_level<model::frozen::Mix6>("mix6", &bitwise_payload_at<model::frozen::Mix6>);
     test_decodes_any_level<model::frozen::Mix9Model>("mix9",
                                                      &bitwise_payload_at<model::frozen::Mix9Model>);

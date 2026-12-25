@@ -138,13 +138,18 @@ public:
         waiting_ = bytes.back();
     }
 
-    // Codes the byte still waiting, which has none after it, then the
-    // coder's four flush bytes.
+    // Codes the byte still waiting, without the one after it as a hint, so
+    // that the predictor has seen every byte given. More may follow.
+    void catch_up() {
+        if (!waiting_.has_value()) return;
+        const std::array<std::uint8_t, 1> last{*waiting_};
+        code(last, 1);
+        waiting_.reset();
+    }
+
+    // Codes the byte still waiting, then the coder's four flush bytes.
     void finish() {
-        if (waiting_.has_value()) {
-            const std::array<std::uint8_t, 1> last{*waiting_};
-            code(last, 1);
-        }
+        catch_up();
         encoder_.finish();
     }
 
@@ -196,6 +201,11 @@ public:
         encoder_.encode(bytes);
         bytes_ += bytes.size();
         payload_.pass_on();
+    }
+
+    // As BitwiseEncoder's.
+    void catch_up() {
+        encoder_.catch_up();
     }
 
     void finish() {

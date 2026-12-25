@@ -42,6 +42,10 @@
 //               160.5-5,416.5 MiB
 //   9   words5  as words4, with run tables, level 10-22;      v1.5
 //               161.1-1,426.0 MiB
+//   10  words6  level 10-22, the stream's size (8 bytes),     not yet
+//               the stream as coded bits. The stream is
+//               segments of text, x86 code and other binary
+//               (src/codec/segments.hpp); 161.3-1,434.2 MiB
 #pragma once
 
 #include <array>

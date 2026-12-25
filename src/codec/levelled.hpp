@@ -89,16 +89,50 @@ void levelled_decode(ByteView payload, std::uint64_t original_size, Bytes& outpu
     decode_bitwise(predictor, payload.subspan(kLevelBytes), original_size, output);
 }
 
-// The word codecs, 5 to 9: the word transform (text/word_transform.hpp),
-// then the model on its stream. The payload is the level, the stream's size
-// (8 bytes), then the coded stream. All untrusted: the level is checked, the
-// size is held to the original size here and to the payload by
-// BitwiseDecoder, and text::inverse holds the stream to the original size.
+// The word codecs, 5 to 9 (10 is codec/segments.hpp's): the word transform
+// (text/word_transform.hpp), then the model on its stream. The payload is
+// the level, the stream's size (8 bytes), then the coded stream. All untrusted: the level is
+// checked, the size is held to the original size here and to the payload by BitwiseDecoder, and
+// text::inverse holds the stream to the original size.
 //
 // Both directions stream, holding only the model. The encoder reads its
 // input three times: to choose the dictionary, to measure the stream, and
 // to code it.
 inline constexpr std::size_t kStreamSizeBytes = 8;
+
+// What a word codec's payload starts with. Untrusted: the level is checked,
+// the size only against the most the caller can have.
+struct StreamHead {
+    static constexpr std::size_t kBytes = kLevelBytes + kStreamSizeBytes;
+    int level;
+    std::uint64_t stream_size;
+};
+
+inline void write_stream_head(const StreamHead& head, ByteSink& output) {
+    std::array<std::uint8_t, StreamHead::kBytes> bytes{static_cast<std::uint8_t>(head.level)};
+    cpress::detail::store_little_endian(std::span(bytes).subspan(kLevelBytes), head.stream_size);
+    output.write(bytes);
+}
+
+// Reads it from the start of `payload`.
+template <Levelled Model, const std::string_view& Name>
+StreamHead read_stream_head(ByteSource& payload, std::uint64_t payload_size,
+                            std::uint64_t most_stream_bytes) {
+    std::array<std::uint8_t, StreamHead::kBytes> bytes{};
+    const ByteView head = read_head(payload, payload_size, bytes);
+    const int level = level_of<Model, Name>(head);
+    if (head.size() < bytes.size()) {
+        throw Error("corrupt archive: " + std::string(Name) +
+                    " payload ends inside the stream size");
+    }
+    const std::uint64_t size =
+        cpress::detail::load_little_endian(head.subspan(kLevelBytes, kStreamSizeBytes));
+    if (size > most_stream_bytes) {
+        throw Error("corrupt archive: " + std::string(Name) +
+                    " stream is larger than any of the original size");
+    }
+    return {.level = level, .stream_size = size};
+}
 
 // Counts what it is given and keeps none of it.
 class CountingSink final : public ByteSink {
@@ -132,9 +166,7 @@ void words_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& output
 
     const int level = Model::level_for_size(stream_size);
     auto predictor = make_levelled_model<Model, Name>(level);
-    std::array<std::uint8_t, kLevelBytes + kStreamSizeBytes> head{static_cast<std::uint8_t>(level)};
-    cpress::detail::store_little_endian(std::span(head).subspan(kLevelBytes), stream_size);
-    output.write(head);
+    write_stream_head({.level = level, .stream_size = stream_size}, output);
     BitwiseSink coded(predictor, output);
     if (dictionary.forward(input, coded) != size) throw_changed_input();
     if (coded.bytes() != stream_size) throw_changed_input();
@@ -144,21 +176,10 @@ void words_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& output
 template <LevelledModel Model, const std::string_view& Name>
 void words_decode_stream(ByteSource& payload, std::uint64_t payload_size,
                          std::uint64_t original_size, ByteSink& output) {
-    std::array<std::uint8_t, kLevelBytes + kStreamSizeBytes> head_bytes{};
-    const ByteView head = read_head(payload, payload_size, head_bytes);
-    const int level = level_of<Model, Name>(head);
-    if (head.size() < head_bytes.size()) {
-        throw Error("corrupt archive: " + std::string(Name) +
-                    " payload ends inside the stream size");
-    }
-    const std::uint64_t size =
-        cpress::detail::load_little_endian(head.subspan(kLevelBytes, kStreamSizeBytes));
-    if (size > text::max_stream_size(original_size)) {
-        throw Error("corrupt archive: " + std::string(Name) +
-                    " stream is larger than any of the original size");
-    }
-    auto predictor = make_levelled_model<Model, Name>(level);
-    BitwiseDecoder stream(predictor, payload, payload_size - head.size(), size);
+    const StreamHead head =
+        read_stream_head<Model, Name>(payload, payload_size, text::max_stream_size(original_size));
+    auto predictor = make_levelled_model<Model, Name>(head.level);
+    BitwiseDecoder stream(predictor, payload, payload_size - StreamHead::kBytes, head.stream_size);
     text::inverse(stream, original_size, output);
     stream.finish();
 }

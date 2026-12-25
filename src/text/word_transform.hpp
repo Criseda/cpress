@@ -1,4 +1,4 @@
-// The word transform of codecs 5 to 9: a reversible rewrite of text that
+// The word transform of codecs 5 to 10: a reversible rewrite of text that
 // replaces frequent words with codes of one to three bytes, so the model
 // codes fewer bytes and sees words as short tokens.
 //
@@ -78,6 +78,11 @@ public:
     std::uint64_t forward(ByteSource& input, ByteSink& stream,
                           std::size_t block_bytes = codec::kBlockBytes) const;
 
+    // The same without the layout and the dictionary: the text only, for a
+    // further stream that shares them.
+    std::uint64_t forward_text(ByteSource& input, ByteSink& stream,
+                               std::size_t block_bytes = codec::kBlockBytes) const;
+
 private:
     struct Choice;
     static std::unique_ptr<const Choice> choose(ByteSource& input, std::size_t block_bytes);
@@ -93,6 +98,27 @@ private:
 // larger stream before decoding it: a dictionary gives no output, so without
 // this a small archive claiming no data could keep a decoder busy.
 [[nodiscard]] std::uint64_t max_stream_size(std::uint64_t original_size) noexcept;
+
+// inverse() for streams that share a layout and dictionary, which the first
+// of them starts with: Dictionary::forward()'s, then forward_text()'s.
+class Inverse {
+public:
+    Inverse();
+    // As Dictionary does, holds what it read through a pointer.
+    Inverse(const Inverse&) = delete;
+    Inverse& operator=(const Inverse&) = delete;
+    Inverse(Inverse&&) = delete;
+    Inverse& operator=(Inverse&&) = delete;
+    ~Inverse();
+
+    // As inverse(), below, for the next stream.
+    void expand(ByteSource& transformed, std::uint64_t original_size, ByteSink& output,
+                std::size_t block_bytes = codec::kBlockBytes);
+
+private:
+    struct Words;
+    std::unique_ptr<const Words> words_;  // null before the first stream
+};
 
 // Writes the bytes `transformed` stands for to `output`: exactly
 // `original_size` of them. The stream is untrusted: anything malformed, or

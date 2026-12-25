@@ -322,6 +322,19 @@ codec 9 only, so its zip shrinks. Brief:
 - The benchmark's zip no larger than 88,865 bytes. Done: 88,813.
 - Tag `v1.6`.
 
+## Stage 13: any file, codec 10 (open)
+
+Brief: [stage-13.md](stages/stage-13.md).
+
+`words5` is a text model: it loses two Silesia files to xz and PPMd. Codec
+10 decides block by block whether it codes text, x86 code or other binary,
+in `words5`'s design and memory.
+
+- Smaller than `words5` on every file measured, Silesia at most 37.8 MB.
+- `enwik9` and its decompressor under zpaq 6.42's 142,257,365 bytes, under
+  1,542 MB, and as fast as `words5`.
+- Tag `v1.7`.
+
 ## After 1.0
 
 Only if the classical design is finished and written up:

@@ -127,6 +127,7 @@ once shipped its output never changes.
 | `words3` | `words2` with byte classes: two contexts of the classes of recent bytes, mixer weights chosen per bit by them, and no order-6 table | 9 |
 | `words4` | `words3` with order 6 again and a second layer: two more mixers with weights chosen other ways, a mixer of the three, and a third APM. The smallest for text | 10 |
 | `words5`, the default | `words4` in a quarter of the memory: tables that keep a context seen going one way only as a run of a few bits, and the final mixer's weights chosen by those runs | 11 |
+| `words6`, not frozen yet | `words5` for any file: each 64 KB is text, x86 code or other binary, and each kind has its own contexts, in the same memory | 13 |
 
 Every codec but `words5` is asked for by name: `--codec words2`.
 
@@ -157,7 +158,7 @@ build-fuzz/cpress-fuzz corpus seeds -max_len=4096
 An input it reports reproduces with any compiler:
 `cpress-fuzz-replay <file>`.
 
-Defining `CPRESS_LTCB_BUILD` builds codecs 0 and 9 only: the decompressor
+Defining `CPRESS_LTCB_BUILD` builds codecs 0 and 10 only: the decompressor
 for the Large Text Compression Benchmark, which counts its zipped source.
 `bench/ltcb_source.sh <version> <dir>` gathers the files that build
 reads, with a `BUILD.txt` of one line per compiler; CI builds them by
@@ -195,7 +196,7 @@ cpress c --codec itch 12302019.NASDAQ_ITCH50
   file round-trips through it, but only ITCH 5.0
   messages, each preceded by its 2-byte length as in Nasdaq's day files,
   compress well.
-- **The word codecs** (`words` to `words5`) also read and write a block at
+- **The word codecs** (`words` to `words6`) also read and write a block at
   a time, reading the input three times: to choose the dictionary, to
   measure the word stream, and to code it. They hold neither the input,
   the stream, the output nor the archive, so on text their model is
@@ -266,6 +267,7 @@ match the header.
 | 7 | `words3` | As `words2`, with a larger model (frozen at `v1.3`) |
 | 8 | `words4` | As `words3`, with a larger model (frozen at `v1.4`) |
 | 9 | `words5` | As `words4`, with run tables and a level of 10 to 22 (frozen at `v1.5`) |
+| 10 | `words6` | One byte, the model's memory level, 10 to 22; the size of the stream of segments, 8 bytes; then arithmetic-coded bits and 4 flush bytes (not frozen: its archives may stop decoding) |
 
 <details>
 <summary><b>Each codec's payload in detail</b></summary>
@@ -343,6 +345,16 @@ mixer's weights are chosen each bit by the runs the byte is still on.
 Its level counts two bytes of table per byte of the word stream; its
 model is 161.1 MiB at level 10 and 1,426.0 MiB at 22.
 
+`words6` codes a stream of segments
+([docs/stages/stage-13.md](docs/stages/stage-13.md), the format). Each is
+a whole number of 64 KB blocks of the input, the last one shorter, and
+starts with its length and its kind. Text is coded as the word transform
+has it, with one dictionary for all of it; x86 code with the targets of
+its calls and jumps made absolute; other data as it is. The decoder holds
+each segment to what is left of the original size and of the stream. Its
+level counts eight bytes of table per byte of the stream, from level 17
+up; its model is 161.3 MiB at level 10 and 1,434.2 MiB at 22.
+
 </details>
 
 ## Design rules
@@ -381,6 +393,7 @@ take.*
 | 10 | Up the frontier: codec 8 | done, `v1.4`: `words4`, `enwik9` 143,070,644 bytes and 122,807 for the decompressor, 143,193,451 in all, compressing at 544.9 ns a byte and decompressing at 620.8 (target under 144,054,338 in all, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
 | 11 | Onto the memory frontier: codec 9 | done, `v1.5`: `words5`, `enwik9` 143,931,048 bytes and 101,172 for the decompressor, 144,032,220 in all, compressing at 813 ns a byte and decompressing at 867, peaking at 1,460.2 MiB; since, the same archive at 650 and 728 (target under 144,054,338 in all and 1,542 MB, drt\|lpaq9m's, compressing under 868 and decompressing under 898) |
 | 12 | Readability: codec 9 in a model of its own | done, `v1.6`: no archive changed and nothing slower by Same speed; the decompressor's zip 88,813 bytes, `enwik9` 144,019,861 in all; [how `words5` works](docs/write-up.md#7-how-words5-works) |
+| 13 | Any file: codec 10 | open: [the brief](docs/stages/stage-13.md) |
 
 ## Layout
 
@@ -391,8 +404,8 @@ take.*
 | `src/coder/` | Binary arithmetic coder |
 | `src/model/` | The `Predictor` concept, the models and the parts they are built from |
 | `src/itch/` | The ITCH 5.0 schema, the order table and market state, and the message model |
-| `src/text/` | The word transform of codecs 5 to 9 |
-| `src/codec/` | The drivers that run a model over an input: bit by bit, and message by message |
+| `src/text/` | The word transform of codecs 5 to 10 |
+| `src/codec/` | The drivers that run a model over an input: bit by bit, message by message, and segment by segment; what tells text from binary |
 | `src/cli/` | The `cpress` tool |
 | `tests/` | Component, golden-archive, round-trip, corruption and mutation tests |
 | `fuzz/` | The decoder's fuzz target, its seeds, and a replay tool for any compiler |
@@ -407,7 +420,7 @@ take.*
 | [docs/write-up.md](docs/write-up.md) | How cpress works, what each part is worth, and every measurement |
 | [docs/idea.md](docs/idea.md) | Why the project exists, how context mixing works, goals and non-goals |
 | [docs/roadmap.md](docs/roadmap.md) | Every stage in detail, with exit criteria |
-| `docs/stages/stage-N.md`: [1](docs/stages/stage-1.md), [2](docs/stages/stage-2.md), [3](docs/stages/stage-3.md), [4](docs/stages/stage-4.md), [5](docs/stages/stage-5.md), [6](docs/stages/stage-6.md), [7](docs/stages/stage-7.md), [8](docs/stages/stage-8.md), [9](docs/stages/stage-9.md), [10](docs/stages/stage-10.md), [11](docs/stages/stage-11.md), [12](docs/stages/stage-12.md) | The design record, a brief for each stage: the plan, the alternatives measured and the one chosen, the exit criteria, and every departure from the plan with its reason. Stage 3's sets out the bit-history states and stage 5's the `itch` model, which the code cites |
+| `docs/stages/stage-N.md`: [1](docs/stages/stage-1.md), [2](docs/stages/stage-2.md), [3](docs/stages/stage-3.md), [4](docs/stages/stage-4.md), [5](docs/stages/stage-5.md), [6](docs/stages/stage-6.md), [7](docs/stages/stage-7.md), [8](docs/stages/stage-8.md), [9](docs/stages/stage-9.md), [10](docs/stages/stage-10.md), [11](docs/stages/stage-11.md), [12](docs/stages/stage-12.md), [13](docs/stages/stage-13.md) | The design record, a brief for each stage: the plan, the alternatives measured and the one chosen, the exit criteria, and every departure from the plan with its reason. Stage 3's sets out the bit-history states and stage 5's the `itch` model, which the code cites |
 | [docs/style.md](docs/style.md) | Code style and review checklist |
 
 ## Licence

@@ -71,6 +71,53 @@ inline cpress::Bytes sample_text(std::size_t count) {
     return text;
 }
 
+// `count` bytes shaped like x86 code: a few opcodes and operands, and calls
+// of eight functions from everywhere, each a distance from the call.
+inline cpress::Bytes sample_code(std::size_t count) {
+    constexpr std::array<std::uint8_t, 6> kOpcodes{0x55, 0x8B, 0x89, 0x5D, 0xC3, 0x90};
+    std::mt19937_64 rng(count);
+    cpress::Bytes code;
+    while (code.size() < count) {
+        for (std::uint64_t n = 2 + (rng() % 12); n > 0; --n) {
+            code.push_back(kOpcodes.at(rng() % kOpcodes.size()));
+            code.push_back(static_cast<std::uint8_t>(0xC0 + (rng() % 32)));
+        }
+        const auto target = static_cast<std::uint32_t>((rng() % 8) * 4096);
+        const std::uint32_t distance = target - static_cast<std::uint32_t>(code.size() + 5);
+        code.push_back(0xE8);
+        for (int shift = 0; shift < 32; shift += 8) {
+            code.push_back(static_cast<std::uint8_t>(distance >> shift));
+        }
+    }
+    code.resize(count);
+    return code;
+}
+
+// `count` bytes of records of `record_bytes`, at least 8: a counter of two
+// bytes, two random bytes, and the rest the same in every record.
+inline cpress::Bytes sample_records(std::size_t count, std::size_t record_bytes) {
+    std::mt19937_64 rng(count);
+    const cpress::Bytes fixed = random_bytes(record_bytes, 0xF1E1D);
+    cpress::Bytes records(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t record = i / record_bytes;
+        switch (const std::size_t column = i % record_bytes) {
+            case 0:
+            case 1:
+                records[i] = static_cast<std::uint8_t>(record >> (8 * column));
+                break;
+            case 2:
+            case 3:
+                records[i] = static_cast<std::uint8_t>(rng() >> 56);
+                break;
+            default:
+                records[i] = fixed[column];
+                break;
+        }
+    }
+    return records;
+}
+
 // The prediction at every bit of `data`, coded through `model` most
 // significant bit first, as the bitwise driver codes it. `before_byte(i)` is
 // called before byte i and `after_bit(k)` after the kth bit of each byte,
@@ -123,9 +170,15 @@ void run_table_allocator_tests();
 void run_history_table_tests();
 void run_run_table_tests();
 void run_match_model_tests();
+void run_recovering_match_model_tests();
+void run_lane_mixer_tests();
+void run_followers_tests();
+void run_record_length_tests();
+void run_record_position_tests();
 void run_apm_tests();
 void run_context_mix_tests();
 void run_words5_model_tests();
+void run_words6_model_tests();
 void run_flag_model_tests();
 void run_golden_tests();
 void run_itch_schema_tests();
@@ -137,6 +190,9 @@ void run_stream_tests();
 void run_message_file_tests();
 void run_word_counts_tests();
 void run_word_transform_tests();
+void run_block_profile_tests();
+void run_x86_targets_tests();
+void run_segments_tests();
 void run_little_endian_tests();
 void run_roundtrip_tests(std::span<const char* const> files);
 
