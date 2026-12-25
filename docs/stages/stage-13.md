@@ -219,17 +219,46 @@ tests/                              each part's own
 bench/ltcb_source.sh                the benchmark's build: codecs 0 and 10
 ```
 
+## Results
+
+Measured at `424318a` on 25 December 2026; the tables are in the write-up's
+appendix (Stage 13).
+
+- **Size.** `enwik9` 142,116,313 bytes, and with the zipped decompressor
+  (114,986) 142,231,299: 26,066 under the target. Silesia 37,721,019, every
+  file smaller than `words5`'s.
+- **Speed on `enwik9`** against `words5`, compressing / decompressing: MSVC
+  -0.6% / -0.5%, GCC +2.3% / +2.7%. "No slower" is met under MSVC, whose
+  numbers are the ones published, and **not under GCC**. Tried for GCC,
+  with no gain: fetching the match model's second candidate while it
+  compares the first, and always inlining `keys_of()` (also under MSVC:
+  -0.4% +-0.6, not shown to be faster).
+- **Codecs 1 to 9** (`bench/compare.py`): `words5` ok at 1% under both. Over
+  1%: under MSVC, `words3` decompressing, +1.25%; under GCC, `words3`
+  decompressing, +1.16%, and `order0` compressing, +4.82%. GCC allocates
+  `order0`'s registers differently now that `finish()` is `catch_up()` and
+  the coder's own; with the instructions made the same again it was still
+  3.4% slower, by where the loop sits. A frozen codec's GCC timing does
+  not block (`docs/style.md`), so the simpler code stays.
+- **Damaged input,** 40 minutes under ASan and UBSan: 17,652 archives
+  through `decompress()` with the real model, and 364,680 streams through a
+  stub. Each was refused with `Error` or decoded; no archive gave wrong
+  data.
+- **Issue #19's last idea,** a direct table for order 2, was not built: it
+  was to shrink a table of 64 MiB, and here order 2's is 8 MiB.
+
 ## Exit criteria
 
-- [ ] Every archive of codecs 1 to 9 unchanged (`docs/checksums.md`), and
+- [x] Every archive of codecs 1 to 9 unchanged (`docs/checksums.md`), and
       codec 9 no slower (`bench/compare.py`, MSVC and GCC).
-- [ ] The coded bytes are the prototype's, framing apart.
-- [ ] Silesia at most 37,800,000 bytes, and every file smaller than
-      `words5` makes it.
-- [ ] `enwik9` with the zipped decompressor at most 142,257,365 bytes,
-      peaking under 1,542 MB decompressing.
+- [x] The coded bytes are the prototype's, framing apart.
+- [x] Silesia at most 37,800,000 bytes, and every file smaller than
+      `words5` makes it. 37,721,019.
+- [x] `enwik9` with the zipped decompressor at most 142,257,365 bytes,
+      peaking under 1,542 MB decompressing. 142,231,299; 1,525 MB.
 - [ ] Quiet, interleaved with `words5` on `enwik9`: compressing no slower,
-      decompressing at most 3% slower.
+      decompressing at most 3% slower. MSVC: met. GCC: 2.3% slower
+      compressing, for the owner to accept or not.
 - [ ] Tests: each component's own; checksums, level, limits, mutations;
       archives that break each rule above; the fuzzer.
 - [ ] CI green, clang-format and clang-tidy clean, no compiler warnings.
