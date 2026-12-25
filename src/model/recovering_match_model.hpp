@@ -2,8 +2,8 @@
 // with differences: tables, code, records. It bets that the byte that
 // followed the same bytes last time follows them now, and:
 //
-//   - looks for the last 16 bytes first, then for the last few, so that it
-//     finds the longer of two repeats;
+//   - looks for the last 16 bytes as well as for the last few, and follows
+//     the longer of the two repeats;
 //   - after a wrong bet goes on from the next byte, since a repeat with one
 //     byte changed usually goes on, until 16 bets in a row are wrong;
 //   - gives a second prediction, learned per byte it expects: some bytes

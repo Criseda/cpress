@@ -174,6 +174,7 @@ void run_recovering_match_model_tests();
 void run_lane_mixer_tests();
 void run_followers_tests();
 void run_record_length_tests();
+void run_record_position_tests();
 void run_apm_tests();
 void run_context_mix_tests();
 void run_words5_model_tests();

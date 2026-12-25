@@ -183,13 +183,13 @@ private:
 };
 
 // Writes the text of a segment, which `input` gives, as the word transform
-// has it.
-inline void write_text(const text::Dictionary& dictionary, const Segment& segment,
-                       ByteSource& input, ByteSink& stream) {
+// has it. False if `input` ends first.
+[[nodiscard]] inline bool write_text(const text::Dictionary& dictionary, const Segment& segment,
+                                     ByteSource& input, ByteSink& stream) {
     PartSource part(input, segment.size);
     const std::uint64_t read = segment.has_dictionary ? dictionary.forward(part, stream)
                                                       : dictionary.forward_text(part, stream);
-    if (read != segment.size) throw_changed_input();
+    return read == segment.size;
 }
 
 // Copies a segment of binary data, `position` bytes into the original data,
@@ -211,24 +211,26 @@ template <typename Rewrite>
     return true;
 }
 
+// Writes the content of a segment, `position` bytes into the input, whose
+// bytes `input` gives next.
+inline void write_content(const text::Dictionary& dictionary, const Segment& segment,
+                          std::uint64_t position, ByteSource& input, ByteSink& stream) {
+    const bool whole = segment.profile == Profile::Text
+                           ? write_text(dictionary, segment, input, stream)
+                           : copy_binary(segment, position, input, stream, make_targets_absolute);
+    if (!whole) throw_changed_input();
+}
+
 // Works out every segment's content size and returns the stream's. Reads
 // the input again.
 inline std::uint64_t measure(ByteSource& input, const text::Dictionary& dictionary,
                              std::vector<Segment>& segments) {
-    CountingSink nothing;
     std::uint64_t stream_size = 0;
     std::uint64_t position = 0;
     for (Segment& segment : segments) {
-        if (segment.profile == Profile::Text) {
-            CountingSink content;
-            write_text(dictionary, segment, input, content);
-            segment.content_size = content.bytes();
-        } else {
-            if (!copy_binary(segment, position, input, nothing, make_targets_absolute)) {
-                throw_changed_input();
-            }
-            segment.content_size = segment.size;
-        }
+        CountingSink content;
+        write_content(dictionary, segment, position, input, content);
+        segment.content_size = content.bytes();
         stream_size += head_of(segment).size() + segment.content_size;
         position += segment.size;
     }
@@ -258,11 +260,7 @@ void segments_encode_stream(ByteSource& input, std::uint64_t size, ByteSink& out
         coded.catch_up();
         predictor.switch_to(detail::contents_of(segment.profile));
         const std::uint64_t content_start = coded.bytes();
-        if (segment.profile == Profile::Text) {
-            detail::write_text(dictionary, segment, input, coded);
-        } else if (!detail::copy_binary(segment, position, input, coded, make_targets_absolute)) {
-            throw_changed_input();
-        }
+        detail::write_content(dictionary, segment, position, input, coded);
         // The head already gives this size, so the total alone will not do.
         if (coded.bytes() - content_start != segment.content_size) throw_changed_input();
         position += segment.size;

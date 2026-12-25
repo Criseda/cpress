@@ -49,7 +49,7 @@ durilca'kingsize for time, 1,341 and 1,466 ns a byte, and fxv for memory,
 | What followed the last two bytes before, in place of order 6 | text 1.8%, `nci` 6.5% |
 | Tables four times the size, for inputs too small for level 22 | 1.4%; 8% at 100 KB |
 | A second input from each table, p - 1/2 (issue #61) | 0.45% |
-| The match model: goes on after a miss, and looks for 16 bytes first | 0.6% |
+| The match model: goes on after a miss, and looks for 16 bytes too | 0.6% |
 | A new weight set starts from one that has learned | 0.6% of small files |
 
 **Not worth it:** a fourth mixer (0.4% for 14% of the time); a twelfth
@@ -176,8 +176,8 @@ paq8's `train`. A set never used copies its mixer's *parent*, a set that
 learns beside every set still young.
 
 **`model/recovering_match_model.hpp`.** `MatchModel` with four changes:
-- a match is looked for by the last 16 bytes first, then by the last 4 (6
-  in binary);
+- a match is looked for by the last 4 bytes (6 in binary) and by the last
+  16, and the longer is followed;
 - after a miss the match goes on from the next byte, unless the last 16
   bytes all missed;
 - its map also sees how many of the last 8 bytes missed;
@@ -212,6 +212,7 @@ src/model/words6_model.hpp          the model
 src/model/lane_mixer.hpp            the first layer's mixers
 src/model/recovering_match_model.hpp   the match model
 src/model/record_length.hpp         finding the record length
+src/model/record_position.hpp       the byte above and the column
 src/model/followers.hpp             what followed the last bytes before
 src/text/word_transform.*           the dictionary apart from the text, so
                                     that segments can share one
@@ -225,7 +226,7 @@ Measured at `424318a` on 25 December 2026; the tables are in the write-up's
 appendix (Stage 13).
 
 - **Size.** `enwik9` 142,116,313 bytes, and with the zipped decompressor
-  (114,986) 142,231,299: 26,066 under the target. Silesia 37,721,019, every
+  (116,615) 142,232,928: 24,437 under the target. Silesia 37,721,019, every
   file smaller than `words5`'s.
 - **Speed on `enwik9`** against `words5`, compressing / decompressing: MSVC
   -0.6% / -0.5%, GCC +2.3% / +2.7%. "No slower" is met under MSVC, whose
@@ -240,6 +241,13 @@ appendix (Stage 13).
   the coder's own; with the instructions made the same again it was still
   3.4% slower, by where the loop sits. A frozen codec's GCC timing does
   not block (`docs/style.md`), so the simpler code stays.
+- **Named and split after that,** the same archives (Silesia, `enwik8` and
+  525 other files): the tables have names, `RecordPosition` holds what the
+  model kept of the records, and `segments.hpp` writes a segment's content
+  in one place. `words6` before and after, compressing / decompressing:
+  MSVC -0.28% / -0.14%, GCC -0.39% / -0.21%, all ok at 1%. Key functions
+  that each returned a set of keys were 1.3% slower decompressing under
+  MSVC, a failed store forward, so they fill in one.
 - **Damaged input,** 40 minutes under ASan and UBSan: 17,652 archives
   through `decompress()` with the real model, and 364,680 streams through a
   stub. Each was refused with `Error` or decoded; no archive gave wrong
@@ -255,7 +263,7 @@ appendix (Stage 13).
 - [x] Silesia at most 37,800,000 bytes, and every file smaller than
       `words5` makes it. 37,721,019.
 - [x] `enwik9` with the zipped decompressor at most 142,257,365 bytes,
-      peaking under 1,542 MB decompressing. 142,231,299; 1,525 MB.
+      peaking under 1,542 MB decompressing. 142,232,928; 1,525 MB.
 - [ ] Quiet, interleaved with `words5` on `enwik9`: compressing no slower,
       decompressing at most 3% slower. MSVC: met. GCC: 2.3% slower
       compressing, for the owner to accept or not.

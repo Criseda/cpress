@@ -2269,8 +2269,8 @@ are ns a byte, compressing / decompressing.
 | `words6` | 142,116,313 | 664.1 / 751.1 | 645.2 / 750.1 |
 | Change | −1.3% | −0.6% / −0.5% | +2.3% / +2.7% |
 
-With the zipped decompressor, 114,986 bytes, `words6`'s total is
-142,231,299. Decompressing, it peaks at 1,454 MiB (1,525 MB) as the
+With the zipped decompressor, 116,615 bytes, `words6`'s total is
+142,232,928. Decompressing, it peaks at 1,454 MiB (1,525 MB) as the
 benchmark's build, GCC with `-O2`, and at 1,457 MiB (1,527 MB) under MSVC.
 
 The Silesia corpus, under MSVC, and `words6`'s peak memory:

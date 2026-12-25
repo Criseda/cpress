@@ -32,7 +32,7 @@
 //             "the byte is the match's guess" (FlagModel)
 //
 // The byte above is the one a record back; the column is its place in the
-// record (record_length.hpp).
+// record (record_position.hpp).
 //
 // After each bit every part learns it, except that the first layer's
 // mixers skip a bit the final mix predicted well, and the APMs one it was
@@ -58,7 +58,7 @@
 #include "model/mixer.hpp"
 #include "model/predictor.hpp"
 #include "model/probability_map.hpp"
-#include "model/record_length.hpp"
+#include "model/record_position.hpp"
 #include "model/recovering_match_model.hpp"
 #include "model/run_table.hpp"
 #include "model/word_hash.hpp"
@@ -69,9 +69,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <utility>
-#include <vector>
 
 namespace cpress::model {
 
@@ -94,8 +92,7 @@ public:
         : tables_(make_tables(level, std::make_index_sequence<kTables>())),
           maps_(make_maps(std::make_index_sequence<kTables>())),
           match_(match_buffer_bits(level), match_hash_bits(level), kTextMinMatch),
-          flag_(flag_table_bits(level)),
-          record_window_(kRecordWindowBytes) {
+          flag_(flag_table_bits(level)) {
         keys_ = keys_of(context_, 0, 0);
         select_slots();
     }
@@ -107,8 +104,8 @@ public:
         if (contents == contents_) return;
         contents_ = contents;
         match_.set_min_length(contents == Contents::Text ? kTextMinMatch : kBinaryMinMatch);
-        column_ = record_bytes_ == 0 ? 0 : position_ % record_bytes_;
-        keys_ = keys_of(context_, followers_key_, above_key(0));
+        records_.resume();
+        keys_ = keys_of(context_, followers_key_, 0);
         select_weight_sets();
     }
 
@@ -408,7 +405,7 @@ public:
         }
         bytes +=
             RecoveringMatchModel::memory_bytes(match_buffer_bits(level), match_hash_bits(level));
-        bytes += Followers::memory_bytes() + kRecordWindowBytes;
+        bytes += Followers::memory_bytes() + RecordPosition::memory_bytes();
         bytes += Flag::memory_bytes(flag_table_bits(level));
         bytes += Layers::memory_bytes() + Apms::memory_bytes();
         return bytes;
@@ -426,7 +423,7 @@ public:
     }
     // The record length found last, or 0.
     [[nodiscard]] std::uint64_t record_bytes() const noexcept {
-        return record_bytes_;
+        return records_.record_bytes();
     }
 
 private:
@@ -486,8 +483,27 @@ private:
 
     // ---- Keys ----
 
-    // Without a record length, the byte above is this far back.
-    static constexpr std::uint64_t kDefaultRecordBytes = 4;
+    // Which table has which context. Table n - 1 has order n, up to
+    // kSharedOrders, and kLongClassTable the classes of 12 bytes, whatever
+    // is coded. The others change with it.
+    static constexpr int kSharedOrders = 4;
+    static constexpr std::size_t kLongClassTable = 9;
+    struct TextTable {
+        static constexpr std::size_t kOrder5 = 4;
+        static constexpr std::size_t kFollowers = 5;
+        static constexpr std::size_t kOrder7 = 6;
+        static constexpr std::size_t kWord = 7;
+        static constexpr std::size_t kBigram = 8;
+        static constexpr std::size_t kShortClasses = 10;
+    };
+    struct BinaryTable {
+        static constexpr std::size_t kBytes4To6 = 4;
+        static constexpr std::size_t kBytes3And4 = 5;
+        static constexpr std::size_t kAbove = 6;
+        static constexpr std::size_t kBytes2And3 = 7;
+        static constexpr std::size_t kFollowers = 8;
+        static constexpr std::size_t kTopBits = 10;
+    };
 
     // The low `count` bytes of `history`.
     [[nodiscard]] static constexpr std::uint64_t last_bytes(std::uint64_t history,
@@ -503,50 +519,65 @@ private:
         return words::mix((value + 1) * kSpreadKey);
     }
 
-    // Every table's key in `context`, as the table at the top of this file
-    // lists them. `above` is not looked at in text.
+    // Every table's key in `context`, that of the byte `ahead` bytes after
+    // the one about to be coded: 0 or 1.
+    //
+    // For speed, the functions below fill in one set of keys. Returning
+    // sets of their own, MSVC copied keys just stored narrow with wide
+    // loads, which stalls (a failed store forward).
     [[nodiscard]] Keys keys_of(const ByteContext& context, std::uint64_t followers,
-                               std::uint64_t above) const noexcept {
-        const std::uint64_t history = context.history;
+                               std::uint64_t ahead) const noexcept {
         Keys keys{};
-        for (int order = 1; order <= 4; ++order) {
-            keys[static_cast<std::size_t>(order) - 1] = last_bytes(history, order);
-        }
-        keys[9] = classes::long_key(context.classes);
+        set_shared_keys(keys, context);
         if (contents_ == Contents::Text) {
-            keys[4] = last_bytes(history, 5);
-            keys[5] = followers;
-            keys[6] = last_bytes(history, 7);
-            keys[7] = words::word_key(context.words.word);
-            keys[8] = words::bigram_key(context.words.word, context.words.previous);
-            keys[10] = classes::short_key(context.classes);
+            set_text_keys(keys, context, followers);
         } else {
-            constexpr std::uint64_t kTopBitsOfSix = 0xE0E0E0E0E0E0;
-            keys[4] = spread(last_bytes(history >> 24, 3));
-            keys[5] = spread(last_bytes(history >> 16, 2));
-            keys[6] = above;
-            keys[7] = spread(last_bytes(history >> 8, 2));
-            keys[8] = followers;
-            keys[10] = spread(history & kTopBitsOfSix);
+            set_binary_keys(keys, context, followers, above_key(ahead));
         }
         return keys;
+    }
+
+    // The keys that are the same in text and in binary.
+    static constexpr void set_shared_keys(Keys& keys, const ByteContext& context) noexcept {
+        for (int order = 1; order <= kSharedOrders; ++order) {
+            keys[static_cast<std::size_t>(order) - 1] = last_bytes(context.history, order);
+        }
+        keys[kLongClassTable] = classes::long_key(context.classes);
+    }
+
+    static constexpr void set_text_keys(Keys& keys, const ByteContext& context,
+                                        std::uint64_t followers) noexcept {
+        keys[TextTable::kOrder5] = last_bytes(context.history, 5);
+        keys[TextTable::kFollowers] = followers;
+        keys[TextTable::kOrder7] = last_bytes(context.history, 7);
+        keys[TextTable::kWord] = words::word_key(context.words.word);
+        keys[TextTable::kBigram] = words::bigram_key(context.words.word, context.words.previous);
+        keys[TextTable::kShortClasses] = classes::short_key(context.classes);
+    }
+
+    static constexpr void set_binary_keys(Keys& keys, const ByteContext& context,
+                                          std::uint64_t followers, std::uint64_t above) noexcept {
+        constexpr std::uint64_t kTopBitsOfSix = 0xE0E0E0E0E0E0;
+        const std::uint64_t history = context.history;
+        keys[BinaryTable::kBytes4To6] = spread(last_bytes(history >> 24, 3));
+        keys[BinaryTable::kBytes3And4] = spread(last_bytes(history >> 16, 2));
+        keys[BinaryTable::kAbove] = above;
+        keys[BinaryTable::kBytes2And3] = spread(last_bytes(history >> 8, 2));
+        keys[BinaryTable::kFollowers] = followers;
+        keys[BinaryTable::kTopBits] = spread(history & kTopBitsOfSix);
     }
 
     // The keys of the byte after `byte`, the byte being coded, whose context
     // is `after`.
     [[nodiscard]] Keys keys_after(const ByteContext& after, std::uint32_t byte) const noexcept {
-        return keys_of(after, spread(followers_.context_after(context_.history, byte)),
-                       contents_ == Contents::Text ? 0 : above_key(1));
+        return keys_of(after, spread(followers_.context_after(context_.history, byte)), 1);
     }
 
     // The key of the byte above and its column, for the byte `ahead` bytes
     // after the one about to be coded: 0 or 1.
     [[nodiscard]] std::uint64_t above_key(std::uint64_t ahead) const noexcept {
-        static_assert(kMinRecordBytes > 1, "the byte above the next one is known");
-        const std::uint64_t record = record_bytes_ != 0 ? record_bytes_ : kDefaultRecordBytes;
-        const std::uint64_t next_column = column_ + ahead;
-        const std::uint64_t column = next_column >= record_bytes_ ? 0 : next_column;
-        return spread(match_.byte_back(record - ahead) | (column << 8));
+        const RecordPosition::Place place = records_.place(ahead);
+        return spread(match_.byte_back(place.above) | (place.column << 8));
     }
 
     // ---- The mixers' and APMs' contexts ----
@@ -617,9 +648,7 @@ private:
                           kMatchClasses) +
                          match_.mixer_context();
         } else {
-            const std::uint64_t column =
-                record_bytes_ != 0 ? column_ : position_ % kDefaultRecordBytes;
-            place_set_ = static_cast<std::size_t>(column % kPlaceSets);
+            place_set_ = static_cast<std::size_t>(records_.column_or_default() % kPlaceSets);
         }
     }
 
@@ -745,21 +774,13 @@ private:
         followers_.add(context_.history, byte);
         context_ = after;
         match_.push_byte(context_.history);
-        ++position_;
-        if (contents_ == Contents::Binary) advance_record();
-        keys_ = keys_of(context_, followers_key_, contents_ == Contents::Text ? 0 : above_key(0));
+        if (contents_ == Contents::Text) {
+            records_.skip();
+        } else {
+            records_.advance(match_);
+        }
+        keys_ = keys_of(context_, followers_key_, 0);
         select_weight_sets();
-    }
-
-    // The record contexts move on a byte. Every kRecordWindowBytes of the
-    // stream, the record length is looked for again.
-    void advance_record() noexcept {
-        if (record_bytes_ != 0 && ++column_ == record_bytes_) column_ = 0;
-        if (position_ % kRecordWindowBytes != 0) return;
-        match_.copy_last(record_window_);
-        record_bytes_ =
-            record_length(std::span<const std::uint8_t, kRecordWindowBytes>(record_window_));
-        column_ = record_bytes_ == 0 ? 0 : position_ % record_bytes_;
     }
 
     // ---- Data ----
@@ -827,11 +848,7 @@ private:
     std::uint32_t flag_p12_ = 0;             // FlagModel's P(the byte is the guess)
     bool flag_coded_ = false;                // whether this byte started with a flag
 
-    // The records of binary data.
-    std::uint64_t position_ = 0;               // bytes of the stream so far
-    std::uint64_t record_bytes_ = 0;           // the record length, or 0
-    std::uint64_t column_ = 0;                 // position_ in the record; 0 without one
-    std::vector<std::uint8_t> record_window_;  // the bytes record_length() looks at
+    RecordPosition records_;  // of binary data
 };
 
 static_assert(Words6Model::flag_table_bits(Words6Model::kMinLevel) >=

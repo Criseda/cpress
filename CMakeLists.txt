@@ -127,6 +127,7 @@ add_executable(cpress-tests
     tests/order_table_test.cpp
     tests/probability_map_test.cpp
     tests/record_length_test.cpp
+    tests/record_position_test.cpp
     tests/recovering_match_model_test.cpp
     tests/residual_test.cpp
     tests/roundtrip.cpp
